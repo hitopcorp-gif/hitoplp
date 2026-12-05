@@ -81,7 +81,7 @@ export async function seed(bucket: FakeR2Bucket, rows: ListingRow[], prices: Rec
 }
 
 export const listingOf = async (bucket: FakeR2Bucket) =>
-  JSON.parse(await bucket.objects.get(LISTING_KEY)!.text()) as { rows: ListingRow[] }
+  JSON.parse(await bucket.objects.get(LISTING_KEY)!.text()) as { rows: ListingRow[]; purged?: string[] }
 
 // HTML の中の金額（¥・円・万円）を数える
 export const moneyIn = (html: string) => html.match(/[¥￥]\s?[0-9][0-9,]*|[0-9][0-9,.]*\s?万?円/g) ?? []

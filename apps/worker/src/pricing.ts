@@ -32,6 +32,8 @@ export type PricingEntry = {
   pricedSpec?: { year: number; hasRepairHistory: boolean } // 価格を保存した時の年式・修復歴
   version: number
   updatedAt: string
+  // 総額を計算した月の基準（総額・税額・登録時期が変わった時だけ進む。他の欄だけ直しても総額は変わらない）
+  feeBaseAt?: string
 }
 
 export type PricingDoc = { version: 1; bySlug: Record<string, PricingEntry>; migrationEpoch?: number }
@@ -62,7 +64,7 @@ function parseAdItems(v: unknown): AdItems | string {
   }
 }
 
-export type PricingInput = Omit<PricingEntry, 'version' | 'updatedAt' | 'pricedSpec'>
+export type PricingInput = Omit<PricingEntry, 'version' | 'updatedAt' | 'pricedSpec' | 'feeBaseAt'>
 
 // 管理画面から来た値の形を確かめる（欠けは許す＝保存はできるが、そろうまで価格は出ない）
 export function parsePricingInput(body: unknown): PricingInput | string {
@@ -104,7 +106,8 @@ export function parsePricing(raw: unknown): PricingDoc {
     const ps = e.pricedSpec as { year?: unknown; hasRepairHistory?: unknown } | undefined
     const pricedSpec = ps && typeof ps.year === 'number' && typeof ps.hasRepairHistory === 'boolean'
       ? { year: ps.year, hasRepairHistory: ps.hasRepairHistory } : undefined
-    bySlug[slug] = { ...input, version: e.version, updatedAt: e.updatedAt, ...(pricedSpec ? { pricedSpec } : {}) }
+    const feeBaseAt = typeof e.feeBaseAt === 'string' ? e.feeBaseAt : undefined
+    bySlug[slug] = { ...input, version: e.version, updatedAt: e.updatedAt, ...(pricedSpec ? { pricedSpec } : {}), ...(feeBaseAt ? { feeBaseAt } : {}) }
   }
   return { version: 1, bySlug, ...(typeof d.migrationEpoch === 'number' ? { migrationEpoch: d.migrationEpoch } : {}) }
 }
@@ -137,7 +140,11 @@ export async function savePricing(
       const cur = doc.bySlug[slug]
       if (cur && cur.vehicleId !== input.vehicleId) throw new ConflictError('このURLは別の車が使っています。')
       if ((cur?.version ?? 0) !== expectedVersion) throw new ConflictError(PRICE_STALE_MESSAGE)
-      const entry: PricingEntry = { ...input, version: expectedVersion + 1, updatedAt: nowIso, ...(pricedSpec ? { pricedSpec } : {}) }
+      // 総額・税額・登録時期が前と同じなら、総額を計算した月の基準を引き継ぐ（月をまたいで他の欄だけ直しても公開の総額を変えない）
+      const sameFee = cur && cur.totalPriceYen === input.totalPriceYen && (cur.annualAutoTaxYen ?? null) === (input.annualAutoTaxYen ?? null)
+        && cur.registrationTiming === input.registrationTiming
+      const feeBaseAt = sameFee ? (cur.feeBaseAt ?? cur.updatedAt) : nowIso
+      const entry: PricingEntry = { ...input, version: expectedVersion + 1, updatedAt: nowIso, feeBaseAt, ...(pricedSpec ? { pricedSpec } : {}) }
       return { doc: { ...doc, bySlug: { ...doc.bySlug, [slug]: entry } }, result: entry }
     },
   })
@@ -197,7 +204,7 @@ export function effectivePrice(entry: PricingEntry | undefined, row: ListingRow,
     timing = `${now.year}年${now.month}月中に登録`
     if (monthlyFees) {
       const tax = entry.annualAutoTaxYen
-      const saved = Date.parse(entry.updatedAt)
+      const saved = Date.parse(entry.feeBaseAt ?? entry.updatedAt)
       if (!tax || Number.isNaN(saved)) return { kind: 'none', reason: 'monthly-fee-unknown' }
       totalYen = total - unexpiredAutoTax(tax, jstParts(saved).month) + unexpiredAutoTax(tax, now.month)
       if (totalYen < body) return { kind: 'none', reason: 'monthly-fee-unknown' }

@@ -444,7 +444,8 @@ function SnsTab({ vehicle, vehicleId, onSnsRefreshed }: { vehicle: Vehicle; vehi
   // Local state for URLs (mirrors vehicle)
   const [verticalImageUrl, setVerticalImageUrl] = useState(vehicle.verticalImageUrl ?? '')
   const [reelVideoUrl, setReelVideoUrl] = useState(vehicle.reelVideoUrl ?? '')
-  const [reelAudioUrl, setReelAudioUrl] = useState(vehicle.reelAudioUrl ?? '')
+  // 前の版で作ったリール音声は価格を読んでいることがあるので使わない（作り直すと使える）
+  const [reelAudioUrl, setReelAudioUrl] = useState(vehicle.reelAudioPriceFree ? (vehicle.reelAudioUrl ?? '') : '')
   const [feedImageUrl, setFeedImageUrl] = useState(vehicle.feedImageUrl ?? '')
   const [ogpImageUrl, setOgpImageUrl] = useState(vehicle.ogpImageUrl ?? '')
 
@@ -545,7 +546,7 @@ function SnsTab({ vehicle, vehicleId, onSnsRefreshed }: { vehicle: Vehicle; vehi
       // リール用の音声（公開ページには使わない）
       const r = await synthesizeAudio(text, vehicle.slug, 'reel', vehicleId)
       setReelAudioUrl(r.audioUrl)
-      await updateDoc(doc(db, VEHICLES, vehicleId), { reelAudioUrl: r.audioUrl })
+      await updateDoc(doc(db, VEHICLES, vehicleId), { reelAudioUrl: r.audioUrl, reelAudioPriceFree: true })
       if (reelAudioRef.current) reelAudioRef.current.load()
     } catch (e) {
       setReelAudioError(e instanceof Error ? e.message : '音声生成に失敗しました')

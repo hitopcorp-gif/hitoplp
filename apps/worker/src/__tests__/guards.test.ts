@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import app from '../index'
 import { PRICING_KEY, effectivePrice } from '../pricing'
-import { hasMoney } from '../money'
+import { hasMoney, narrationHasMoney } from '../money'
 import { rewriteLp } from '../lp-rewrite'
 import { readFlags } from '../flags'
 import { fixture, listingOf, pricing, row, spec, WISH } from './seed'
@@ -89,6 +89,15 @@ describe('公開状態の取り違えを防ぐ', () => {
     await putStatus('published', 0)
     expect((await send('POST', '/api/lp-index', { slug: WISH, vehicleId: 'another-car', expectedVersion: 0, status: 'archived' })).status).toBe(200)
     expect((await listingOf(t.bucket)).rows[0]).toMatchObject({ vehicleId: VID, status: 'published' })
+  })
+
+  it('同じURLを別の車が使っていても、完全に削除した車は記録され、遅れた初回公開を断る', async () => {
+    await putStatus('published', 0)
+    const before = (await listingOf(t.bucket)).rows[0]
+    const del = await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=other-car`, undefined, await auth())
+    expect(del.status).toBe(200)
+    expect((await listingOf(t.bucket)).purged).toContain('other-car')
+    expect((await listingOf(t.bucket)).rows[0]).toMatchObject({ vehicleId: before.vehicleId, status: 'published' })
   })
 
   it('古い画面が覚えていた旧い音声で、再生成した新しい音声を上書きしない', async () => {
@@ -195,6 +204,27 @@ describe('金額と音声の漏れ', () => {
     expect(ld).not.toMatch(/468|四百|499,000/)
     expect(out).not.toContain('¥499,000')
     expect(out).toContain('<span class="sp-v">3万5000</span>')
+  })
+
+  it('原稿は走行距離の後や億でも、単位の無い金額を金額とみなす', () => {
+    for (const s of ['総額は1億です', '走行距離も少なめで今回は468万です', '四百六十八万です']) expect(narrationHasMoney(s), s).toBe(true)
+    for (const s of ['走行距離は3万キロです', '6.5万kmの車です']) expect(narrationHasMoney(s), s).toBe(false)
+  })
+
+  it('走行距離の欄に金額が混じる車・説明文に「\"」がある車でも、説明文と JSON-LD に旧価格を出さない', () => {
+    const r = row(WISH, { publishedSpec: { ...spec(), mileage: '6.5万km（旧総額499,000円）' } })
+    const html = fixture(WISH).replace(/(<meta name="description" content=")[^"]*/, '$1特選 "WISH" 旧価格468万')
+    const out = rewriteLp(html, { row: r, price: { kind: 'ask', reason: 'ask' }, flags: readFlags({}), categoryUrl: null, year: 2026 })
+    const head = out.slice(0, out.indexOf('</head>'))
+    expect(head).not.toMatch(/468|499/)
+    expect(head).toContain('価格はお問い合わせください')
+    expect(out).not.toMatch(/WISH" 旧価格/)
+  })
+
+  it('説明文に改行が入っていても、meta を丸ごと定型文に置き換える', () => {
+    const html = fixture(WISH).replace(/(<meta name="description" content=")[^"]*/, '$11行目\n旧価格468万')
+    const out = rewriteLp(html, { row: row(WISH, { publishedSpec: spec() }), price: { kind: 'ask', reason: 'ask' }, flags: readFlags({}), categoryUrl: null, year: 2026 })
+    expect(out.slice(0, out.indexOf('</head>'))).not.toMatch(/468/)
   })
 
   it('本文に音声の部品が無い車でも、後から付いた音声を押した時だけ読む小さなボタンで出す', () => {

@@ -1,6 +1,6 @@
 import { audioScript, audioStandalone, consultHtml, ctaHtml, footerHtml, navHtml, priceHtml, soldGuideHtml } from './lp-parts'
 import { FULL_CSS, PRICE_CSS } from './lp-style'
-import { replaceExplicitMoney } from './money'
+import { hasMoney, replaceExplicitMoney } from './money'
 import { detectMaker } from './makers'
 import { canonicalFor, esc, jsonForScript, SITE } from './site'
 import type { EffectivePrice } from './pricing'
@@ -50,14 +50,18 @@ export const detailTitle = (displayName: string, year: number) => `${displayName
 
 // 説明文の型: 車名・年式・走行距離と、価格の案内（金額は書かない）
 export function summaryText(display: string, year: number, mileage: string, sold: boolean, priced: boolean): string {
-  const facts = [year ? `${year}年式` : '', mileage.trim() ? `走行距離${mileage.trim()}` : ''].filter(Boolean).join('・')
+  // 走行距離の欄に金額が混じっていれば、距離ごと書かない（説明文に金額を出さない）
+  const km = hasMoney(mileage) ? '' : mileage.trim()
+  const facts = [year ? `${year}年式` : '', km ? `走行距離${km}` : ''].filter(Boolean).join('・')
   const head = facts ? `${display}（${facts}）。` : `${display}。`
   if (sold) return `${head}この車は売約済みです。北九州のハイトップの在庫ページです。`
   return `${head}${priced ? '支払総額と諸条件は在庫ページでご案内しています。' : '価格はお問い合わせください。'}北九州のハイトップで販売中です。`
 }
 
 function setMetaContent(html: string, attr: string, key: string, fn: (v: string) => string): string {
-  const re = new RegExp(`(<meta ${attr}="${key}" content=")([^"]*)(">)`, 'g')
+  // 保存済みの値に半角の「"」や改行が入っていても、タグの終わり（">の後に次のタグ）までを値として丸ごと置き換える。
+  // 値の中に次の <meta や /> が来たらそこで止める（別のタグを食べない）
+  const re = new RegExp(`(<meta ${attr}="${key}" content=")((?:(?!<meta\\b|\\/>)[\\s\\S])*?)(">)(?=\\s*<)`, 'g')
   return html.replace(re, (_, a: string, v: string, b: string) => `${a}${esc(fn(unesc(v)))}${b}`)
 }
 

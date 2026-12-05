@@ -58,6 +58,21 @@ async function removeHeldRow(bucket: R2Bucket, slug: string, vehicleId: string, 
   })
 }
 
+// 行を持たない車を「完全に削除した車」に記録する
+async function recordPurged(bucket: R2Bucket, vehicleId: string): Promise<void> {
+  await casUpdate(bucket, {
+    key: LISTING_KEY,
+    parse: parseListing,
+    empty: emptyListing,
+    mutate: (doc) => {
+      // この車の行が別のURLに残っているなら記録しない（そちらの公開を止めない）
+      if (doc.rows.some((r) => r.vehicleId === vehicleId)) return { doc, result: null, write: false }
+      const purged = [vehicleId, ...(doc.purged ?? []).filter((v) => v !== vehicleId)].slice(0, PURGED_MAX)
+      return { doc: { ...doc, purged }, result: null }
+    },
+  })
+}
+
 // 一覧の行に、まだ自分の印が付いているか（読むだけ）
 async function stillHeld(bucket: R2Bucket, slug: string, token: string): Promise<boolean> {
   const doc = await readJson(bucket, LISTING_KEY, parseListing, emptyListing)
@@ -82,7 +97,11 @@ export async function purgeVehicle(bucket: R2Bucket, slug: string, vehicleId: st
   const held = await holdForPurge(bucket, slug, vehicleId, token, nowMs)
   await removePricing(bucket, slug, vehicleId)
   await removeCategories(bucket, slug, vehicleId)
-  if (held === 'other') return { filesKept: true }
+  if (held === 'other') {
+    // URLは別の車が使っているが、この車は完全に削除したので記録する（遅れて届いたこの車の公開・戻すを断る）
+    await recordPurged(bucket, vehicleId)
+    return { filesKept: true }
+  }
   await removePrefix(bucket, slug, `lp/${slug}/`, token)
   await removePrefix(bucket, slug, `audio/${slug}/`, token)
   // 旧い名前（lp/{slug}.html 等）は、新しい公開では書けない（upload-policy）ので、別の車の物にはならない

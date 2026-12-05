@@ -163,4 +163,15 @@ describe('月をまたいだ総額（MONTHLY_FEES）', () => {
     expect(e.kind === 'valid' && [e.totalYen, e.bodyYen, e.feesYen]).toEqual([596000, 499000, 97000])
     expect(effectivePrice({ ...p, annualAutoTaxYen: undefined }, r, dec, true).kind).toBe('none')
   })
+  it('翌月に総額と関係ない欄だけ直して保存しても、公開の総額は変わらない。総額を直せば今の月が基準になる', async () => {
+    const bucket = new FakeR2Bucket()
+    const { version: _v, updatedAt: _u, ...input } = p
+    await savePricing(bucket.asR2(), WISH, input, 0, undefined, null, '2026-11-10T00:00:00.000Z')
+    const kept = await savePricing(bucket.asR2(), WISH, { ...input, deliveryTerms: '店頭納車' }, 1, undefined, null, '2026-12-06T00:00:00.000Z')
+    const e = effectivePrice(kept, r, dec, true)
+    expect(e.kind === 'valid' && e.totalYen).toBe(596000)
+    const moved = await savePricing(bucket.asR2(), WISH, { ...input, totalPriceYen: 600000 }, 2, undefined, null, '2026-12-06T00:00:00.000Z')
+    const e2 = effectivePrice(moved, r, dec, true)
+    expect(e2.kind === 'valid' && e2.totalYen).toBe(600000)
+  })
 })

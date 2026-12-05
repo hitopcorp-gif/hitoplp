@@ -43,10 +43,12 @@ export function hasMoney(text: string): boolean {
 // 読み上げ原稿の金額の確かめ。数字をカタカナで書く原稿もあるので、読みの「〜えん」「〜まんえん」も見る
 // 円を省いた読み（「ヨンヒャクロクジュウハチマン」）も、数の読みの後に「マン」「オク」が続けば金額とみなす（音声を公開側に付けないだけなので、広めに取る）
 const SPOKEN_MONEY = /(?:まん|マン|せん|セン|ひゃく|ヒャク|おく|オク)\s?(?:えん|エン)|(?:[0-9０-９]|[〇一二三四五六七八九十百千万億])\s?(?:えん|エン)|(?:いち|に|さん|よん|ご|ろく|なな|はち|きゅう|じゅう|ひゃく|びゃく|ぴゃく|せん|ぜん|イチ|ニ|サン|ヨン|ゴ|ロク|ナナ|ハチ|キュウ|ジュウ|ヒャク|ビャク|ピャク|セン|ゼン)(?:まん|マン|おく|オク)/
+// 原稿では「走行距離」の後でも、単位の無い「468万」「1億」は金額とみなす（外れても音声を公開側に付けないだけ）
+const NARRATION_MONEY = new RegExp(`(?:${N})\\s?億|(?<![0-9０-９,，.．])${DIGITS}\\s?万${NOT_UNIT}|[一二三四五六七八九十百千]+万${NOT_UNIT}`)
 export function narrationHasMoney(text: string): boolean {
   // 読みの区切り（空白・中黒・読点）を詰めてから見る（「ヨンヒャク マン」も金額）
   const packed = text.replace(/[\s　・･·‧、,，.．]/g, '')
-  return hasMoney(text) || hasMoney(packed) || SPOKEN_MONEY.test(packed) || /[¥￥]/.test(text)
+  return hasMoney(text) || hasMoney(packed) || NARRATION_MONEY.test(packed) || SPOKEN_MONEY.test(packed) || /[¥￥]/.test(text)
 }
 
 export const SNS_PRICE_NOTE = '価格は在庫ページをご覧ください'

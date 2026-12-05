@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Vehicle, GeneratedContent } from '@/types'
 import { generateLpHtml } from '@/lib/lp-generator'
 import { LP_PUBLIC_BASE, LP_PUBLIC_LABEL } from '@/lib/utils'
+import { useAdminAudio } from './vehicle-detail/useAdminAudio'
 
 interface Props {
   vehicle: Vehicle
@@ -15,9 +16,12 @@ export function LpPreview({ vehicle, content }: Props) {
   const [viewMode, setViewMode] = useState<ViewMode>('desktop')
   // 在庫一覧に載った車（公開中・SOLD）だけ hi-top.net で開ける。下書きはこのプレビューと「ブラウザで開く」で確かめる
   const listed = vehicle.status === 'published' || vehicle.status === 'sold'
+  // 音声はログインが要る窓口にあるので、読み込んだ blob の住所に差し替えて埋め込む（そのままだとプレビューで 401）
+  const audioSrc = useAdminAudio(vehicle.audioUrl)
+  const previewVehicle = useMemo(() => ({ ...vehicle, audioUrl: audioSrc || undefined }), [vehicle, audioSrc])
 
   useEffect(() => {
-    const html = generateLpHtml(vehicle, content, false)
+    const html = generateLpHtml(previewVehicle, content, false)
     const iframe = iframeRef.current
     if (!iframe) return
     const doc = iframe.contentDocument
@@ -25,10 +29,10 @@ export function LpPreview({ vehicle, content }: Props) {
     doc.open()
     doc.write(html)
     doc.close()
-  }, [vehicle, content, viewMode])
+  }, [previewVehicle, content, viewMode])
 
   function openInBrowser() {
-    const html = generateLpHtml(vehicle, content, false)
+    const html = generateLpHtml(previewVehicle, content, false)
     const blob = new Blob([html], { type: 'text/html' })
     const url = URL.createObjectURL(blob)
     window.open(url, '_blank')

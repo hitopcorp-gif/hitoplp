@@ -99,6 +99,7 @@ export interface Vehicle {
   // Phase 2 — SNS素材（LPとは独立）
   reelVideoUrl?: string
   reelAudioUrl?: string
+  reelAudioPriceFree?: boolean // 価格なしの原稿で作ったリール音声。無い車の音声は結合・ダウンロードに使わない
   reelNarration?: string
   feedImageUrl?: string
   ogpImageUrl?: string
