@@ -32,7 +32,7 @@ export function ArchivedVehicles({ vehicles }: { vehicles: Vehicle[] }) {
   }
 
   async function purge(v: Vehicle) {
-    if (!window.confirm(`${v.basicInfo.name} を完全に削除します。本文・写真の置き場・音声・価格・車両データが消え、元に戻せません。よろしいですか？`)) return
+    if (!window.confirm(`${v.basicInfo.name} を完全に削除します。公開用の本文・音声・価格・分類・車両データが消え、元に戻せません（写真の画像ファイルは残ります）。よろしいですか？`)) return
     setBusy(v.id)
     setError('')
     try {

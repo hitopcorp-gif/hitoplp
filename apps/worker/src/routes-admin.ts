@@ -1,8 +1,8 @@
 import { Hono, type Context } from 'hono'
 import { requireOwner, requireStaff } from './auth'
 import { requireWritesOn, readFlags } from './flags'
-import { parseSpec, readListing, removeArchivedRow, updateListing, type ListingChange, type ListingStatus } from './listing'
-import { parsePricingInput, priceStopNotice, readPricing, removePricing, savePricing } from './pricing'
+import { isListed, parseSpec, readListing, removeArchivedRow, updateListing, type ListingChange, type ListingStatus } from './listing'
+import { effectivePrice, parsePricingInput, priceStopNotice, readPricing, removePricing, savePricing } from './pricing'
 import { parseCategoryList, readCategories, removeCategories, writeCategories } from './categories'
 import { autoCategories } from './makers'
 import { BusyError, ConflictError, JsonUnreadableError } from './r2-json'
@@ -37,12 +37,13 @@ adminRoutes.get('/api/lp-index/:slug', requireStaff, async (c) => {
   const slug = c.req.param('slug')
   if (badSlug(slug)) return c.json({ error: 'bad slug' }, 400)
   try {
-    const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricing(c.env.IMAGES)])
+    // 価格ファイルが壊れていても、公開・売約・非公開・片付けは止めない（案内の1行が出ないだけ）
+    const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricing(c.env.IMAGES).catch(() => null)])
     const row = listing.doc.rows.find((r) => r.slug === slug)
     if (!row) return c.json({ listingVersion: 0, status: null })
     return c.json({
       listingVersion: row.listingVersion, status: row.status, vehicleId: row.vehicleId, htmlKey: row.htmlKey,
-      audioKey: row.audioKey ?? null, notice: priceStopNotice(pricing.doc.bySlug[slug], row),
+      audioKey: row.audioKey ?? null, notice: pricing ? priceStopNotice(pricing.doc.bySlug[slug], row) : null,
     })
   } catch (e) {
     return failure(c, e)
@@ -139,12 +140,16 @@ adminRoutes.put('/api/pricing/:slug', requireWritesOn, requireStaff, async (c) =
       return null
     }))?.doc.rows.find((r) => r.slug === slug) ?? null
     // 価格を保存した時の年式・修復歴（公開中なら本文の仕様欄の値、下書きなら今の基本情報）
-    const pricedSpec = row?.publishedSpec
-      ? { year: row.publishedSpec.year, hasRepairHistory: row.publishedSpec.hasRepairHistory }
+    // 公開中・売約は本文の仕様欄の値（画面に出ている値）、下書き・片付けは次の公開で使う今の基本情報
+    const listedSpec = row && isListed(row) ? row.publishedSpec : undefined
+    const pricedSpec = listedSpec
+      ? { year: listedSpec.year, hasRepairHistory: listedSpec.hasRepairHistory }
       : typeof spec?.year === 'number' && typeof spec.hasRepairHistory === 'boolean'
         ? { year: spec.year, hasRepairHistory: spec.hasRepairHistory } : undefined
     const entry = await savePricing(c.env.IMAGES, slug, input, expected, pricedSpec, row?.vehicleId ?? null, isoFromMs(nowMs()))
-    return c.json({ ok: true, pricing: entry })
+    // 公開中・売約の車は、保存した値で詳細に価格が出るかを返す（画面の案内を実際の表示に合わせる）
+    const shown = row && isListed(row) ? effectivePrice(entry, row, nowMs(), readFlags(c.env).monthlyFees).kind === 'valid' : null
+    return c.json({ ok: true, pricing: entry, shown })
   } catch (e) {
     return failure(c, e)
   }

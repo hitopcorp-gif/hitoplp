@@ -68,12 +68,18 @@ export function ctaHtml(siteLinks: boolean, carName: string, canonical: string):
 </section>`
 }
 
+// 車名に、本文の仕様欄と同じエンジン・ミッション・駆動方式を添えて主な仕様区分とする
+function specClass(spec: PublishedSpec): string {
+  const parts = [spec.engine, spec.transmission, spec.drive].map((v) => (v ?? '').trim()).filter(Boolean)
+  return parts.length ? `${spec.name}（${parts.join('・')}）` : spec.name
+}
+
 function adRows(spec: PublishedSpec, p: Extract<EffectivePrice, { kind: 'valid' }>): Array<[string, string]> {
   const a = p.adItems
   const [y, m] = a.firstRegistration.split('-')
   const mileage = a.meterNote.trim() ? `${spec.mileage}（${a.meterNote.trim()}）` : spec.mileage
   return [
-    ['車名・主な仕様区分', spec.name],
+    ['車名・主な仕様区分', specClass(spec)],
     ['初度登録年月', `${y}年${Number(m)}月`],
     ['走行距離', mileage],
     ['車検（自動車検査証の有効期限）', spec.shaken],
@@ -133,6 +139,20 @@ export function audioScript(audioUrl: string): string {
   toggle.onclick=function(){if(!a||a.paused)play();else pause();};
   var close=$('audio-close');if(close)close.onclick=closeBar;
   if(progBar)progBar.onclick=function(e){if(!a||!a.duration)return;var r=progBar.getBoundingClientRect();a.currentTime=((e.clientX-r.left)/r.width)*a.duration;};
+})();
+</script>`
+}
+
+// 保存済みの本文に音声の部品が無い車（初回の音声作成に失敗した車など）に、後から付いた音声を出す小さな再生ボタン。
+// 押した時だけ音源を読む
+export function audioStandalone(audioUrl: string): string {
+  return `<button type="button" id="hx-audio" class="hx-audio" aria-pressed="false">▶ この車の話を聞く</button>
+<script>
+(function(){
+  var src=${JSON.stringify(audioUrl)},a=null,b=document.getElementById('hx-audio');
+  if(!b)return;
+  function au(){if(!a){a=new Audio(src);a.onended=function(){b.textContent='▶ この車の話を聞く';b.setAttribute('aria-pressed','false');};}return a;}
+  b.onclick=function(){var x=au();if(x.paused){x.play();b.textContent='❚❚ 止める';b.setAttribute('aria-pressed','true');}else{x.pause();b.textContent='▶ この車の話を聞く';b.setAttribute('aria-pressed','false');}};
 })();
 </script>`
 }

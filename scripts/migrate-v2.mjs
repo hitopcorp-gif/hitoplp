@@ -65,6 +65,8 @@ async function readVehicles() {
 }
 
 const vehicles = args.includes('--no-firestore') ? new Map() : await readVehicles()
+const stampNow = nowIso.replace(/[-:TZ.]/g, '').slice(0, 14)
+const audioCopies = []
 const rows = []
 const report = ['| slug | 状態 | vehicleId | 本文 SHA-256 | 仕様欄 | 音声 |', '|---|---|---|---|---|---|']
 const files = []
@@ -83,9 +85,12 @@ for (const e of oldIndex) {
   const htmlKey = `lp/${slug}/0-${rand()}.html`
   const spec = specFromHtml(html.toString('utf8'))
   const doc = vehicles.get(m.firestoreDocId ?? slug)
+  if (!args.includes('--no-firestore') && !doc) { problems.push(`${slug}: Firestore の vehicles に車両データが無い（${m.firestoreDocId ?? slug}）`); continue }
   const narration = doc?.fields?.generatedContent?.mapValue?.fields?.narrationText?.stringValue ?? ''
   // 旧い音声は、人が聞いて確かめた車（--audio-ok）で、しかも今の原稿にも金額が無い車だけ公開側に付ける
-  const audioKey = audioOk.has(slug) && !(narration && narrationHasMoney(narration)) ? `audio/${slug}.mp3` : undefined
+  // 公開側は新しい名前に写した音声を指す（旧い名前 audio/{slug}.mp3 は旧 Worker が書き戻せるので指さない）
+  const audioKey = audioOk.has(slug) && !(narration && narrationHasMoney(narration)) ? `audio/${slug}/${stampNow}-legacy.mp3` : undefined
+  if (audioKey) audioCopies.push({ from: `audio/${slug}.mp3`, to: audioKey })
   rows.push({
     slug, vehicleId, status: e.status, listingVersion: 1, htmlKey,
     name: String(e.name ?? ''), nameJa: String(e.nameJa ?? ''), year: Number(e.year) || 0, heroUrl: String(e.heroUrl ?? ''),
@@ -97,6 +102,13 @@ for (const e of oldIndex) {
 
 const ids = rows.map((r) => r.vehicleId)
 if (new Set(ids).size !== ids.length) problems.push('対応表で同じ vehicleId が2つの車に付いている')
+// 写した後の文書IDが重ならないか（対応表の vehicleId と、対応表に無い車の文書ID）
+{
+  const mappedDocs = new Set(Object.entries(mapping).map(([s, m]) => m.firestoreDocId ?? s))
+  const targets = [...Object.entries(mapping).map(([s, m]) => m.vehicleId ?? m.firestoreDocId ?? s), ...[...vehicles.keys()].filter((d) => !mappedDocs.has(d))]
+  if (new Set(targets).size !== targets.length) problems.push('vehiclesV2 の文書IDが重なる（対応表の vehicleId と、対応表に無い車の文書ID）')
+}
+console.info(`vehiclesV2 へ写す車両データ: ${vehicles.size} 件（対応表に無い下書きも含む）`)
 const listing = { version: 1, rows, migrationEpoch: 1 }
 files.push({ key: 'lp/v2/index.json', body: Buffer.from(JSON.stringify(listing)), sha: '' })
 
@@ -123,6 +135,13 @@ for (const f of files) {
   wrangler('put', `${BUCKET}/${f.key}`, '--file', join(out, f.key), '--content-type', type)
 }
 // ④c: 書いた本文を読み戻して控えと同じか
+// 人が聞いて確かめた旧い音声を、新しい名前に写す（中身は同じ）
+for (const a of audioCopies) {
+  const tmp = join(out, 'audio-copy', a.to)
+  mkdirSync(dirname(tmp), { recursive: true })
+  wrangler('get', `${BUCKET}/${a.from}`, '--file', tmp)
+  wrangler('put', `${BUCKET}/${a.to}`, '--file', tmp, '--content-type', 'audio/mpeg')
+}
 for (const f of files.filter((x) => x.sha)) {
   const back = join(out, 'readback', f.key)
   mkdirSync(dirname(back), { recursive: true })
@@ -131,12 +150,16 @@ for (const f of files.filter((x) => x.sha)) {
 }
 console.info('R2: 本文と新しい一覧を書き、全ての本文の SHA-256 が控えと同じことを確かめました')
 
-// vehicles → vehiclesV2（文書IDは vehicleId。sourceVehicleId を足す。旧 vehicles は書き換えない）
-for (const [slug, m] of Object.entries(mapping)) {
-  const src = vehicles.get(m.firestoreDocId ?? slug)
-  if (!src) { console.warn(`Firestore に車両データが無い: ${slug}`); continue }
-  const vehicleId = m.vehicleId ?? m.firestoreDocId ?? slug
-  const fields = { ...src.fields, ...(m.sourceVehicleId ? { sourceVehicleId: { stringValue: String(m.sourceVehicleId) } } : {}) }
+// vehicles → vehiclesV2。全ての車両データを写す（下書きも。対応表に無い車は文書IDをそのまま使い、sourceVehicleId は付けない）。
+// 対応表の車は vehicleId を文書IDにして sourceVehicleId を足す。旧 vehicles は書き換えない
+const byDocId = new Map(Object.entries(mapping).map(([slug, m]) => [m.firestoreDocId ?? slug, m]))
+let copied = 0
+for (const [docId, src] of vehicles) {
+  const m = byDocId.get(docId)
+  const vehicleId = m?.vehicleId ?? docId
+  const fields = { ...src.fields, ...(m?.sourceVehicleId ? { sourceVehicleId: { stringValue: String(m.sourceVehicleId) } } : {}) }
   await firestore('PATCH', `vehiclesV2/${encodeURIComponent(vehicleId)}`, { fields })
+  copied++
 }
-console.info(`Firestore: vehiclesV2 に写しました（${nowIso}）`)
+if (copied !== vehicles.size) throw new Error(`vehiclesV2 への写しが ${copied}/${vehicles.size} 件で止まりました`)
+console.info(`Firestore: vehicles の ${copied} 件を vehiclesV2 に写しました（${nowIso}）`)

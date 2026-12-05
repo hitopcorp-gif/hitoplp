@@ -20,7 +20,8 @@ OWNER_UIDS = "ySGRzlAU83MIwImFVNG58Uwy4Ty2"
 # workers.dev の旧URLの301。両入口が hi-top.net で 200 になったのを確かめてから、別の小さな PR で on にする
 SITE_LINKS = "off"
 # 書き込みの道の停止スイッチ（切替の間だけ off）
-ADMIN_WRITES = "on"
+# 切替の間は止めたまま出す（§6-2 ⑤）。⑥の確認の後、社長の確認をもらって "on" にする PR を出す
+ADMIN_WRITES = "off"
 # 戻し方で使う（minimal: 見た目・ヘッダー・カテゴリ・相談ボタン・リンクを止め、価格を伏せる処理などだけ残す）
 SERVE_MODE = "full"
 # ヴィンテージの年式基準（この年以前）。社長が公開前に決める（案: 1989）

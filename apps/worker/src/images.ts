@@ -33,7 +33,7 @@ export async function listImage(bucket: R2Bucket, heroUrl: string, nowMs: number
     exists(bucket, `${m[1]}_640.webp`, nowMs),
     exists(bucket, `${m[1]}_1280.webp`, nowMs),
   ])
-  if (!has640) return { src: heroUrl, srcset: '' }
+  if (!has640) return has1280 ? { src: `${IMAGE_PREFIX}${m[1]}_1280.webp`, srcset: '' } : { src: heroUrl, srcset: '' }
   const src = `${IMAGE_PREFIX}${m[1]}_640.webp`
   const srcset = [`${src} 640w`, ...(has1280 ? [`${IMAGE_PREFIX}${m[1]}_1280.webp 1280w`] : [])].join(', ')
   return { src, srcset }

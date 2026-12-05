@@ -138,11 +138,26 @@ export type ListingChange = {
   audioKey?: string
 }
 
-export type ListingChangeResult = { row: ListingRow; previous: ListingRow | null }
+export type ListingChangeResult = { row: ListingRow; previous: ListingRow | null; noop?: boolean }
+
+// 音声の鍵 audio/{slug}/{YYYYMMDDHHMMSS}-{乱数}.mp3 の時刻で新しい方を選ぶ（古い画面が送った旧い音声で上書きしない）
+function newerAudio(prev: string | undefined, next: string | undefined): string | undefined {
+  if (!next) return prev
+  if (!prev) return next
+  const stamp = (k: string) => /\/(\d{14})-[^/]*\.mp3$/.exec(k)?.[1] ?? ''
+  return stamp(next) > stamp(prev) ? next : prev
+}
 
 // 状態の更新を1回の書き込みにする（読んだ版の照合 → 版を1増やす）。nowIso は呼び出し側が渡す
 export function applyListingChange(doc: ListingDoc, ch: ListingChange, nowIso: string): { doc: ListingDoc; result: ListingChangeResult } {
   const previous = doc.rows.find((r) => r.slug === ch.slug) ?? null
+  // 一度も公開していない車（行が無い・同じURLの行は別の車）を下書きへ戻す・片付けるのは、公開先に何も無いので書かずに通す。
+  // 読んだ版が 0 の時だけ（その間に別の画面で公開された車は、版が進んでいるので下の照合で 409）
+  const unlisting = ch.status === 'draft' || ch.status === 'archived'
+  if (unlisting && !ch.htmlKey && ch.expectedVersion === 0 && (!previous || previous.vehicleId !== ch.vehicleId)) {
+    const row = { slug: ch.slug, vehicleId: ch.vehicleId, status: ch.status, listingVersion: 0, htmlKey: '', name: '', nameJa: '', year: 0, heroUrl: '' }
+    return { doc, result: { row, previous: null, noop: true } }
+  }
   if (previous && previous.vehicleId !== ch.vehicleId) throw new ConflictError(OTHER_VEHICLE_MESSAGE)
   const currentVersion = previous?.listingVersion ?? 0
   if (ch.expectedVersion !== currentVersion) throw new ConflictError(STALE_MESSAGE)
@@ -167,7 +182,7 @@ export function applyListingChange(doc: ListingDoc, ch: ListingChange, nowIso: s
     nameJa: ch.entry?.nameJa ?? base.nameJa,
     year: ch.entry?.year ?? base.year,
     heroUrl: ch.entry?.heroUrl ?? base.heroUrl,
-    ...((ch.audioKey ?? previous?.audioKey) ? { audioKey: ch.audioKey ?? previous?.audioKey } : {}),
+    ...(newerAudio(previous?.audioKey, ch.audioKey) ? { audioKey: newerAudio(previous?.audioKey, ch.audioKey) } : {}),
     ...((ch.publishedSpec ?? previous?.publishedSpec) ? { publishedSpec: ch.publishedSpec ?? previous?.publishedSpec } : {}),
     statusChangedAt: previous && previous.status === ch.status ? (previous.statusChangedAt ?? nowIso) : nowIso,
     updatedAt: nowIso,
@@ -193,7 +208,10 @@ export async function updateListing(
     guardSlug: ch.slug,
     mustExist: true,
     sleep,
-    mutate: (doc) => applyListingChange(doc, ch, nowIso),
+    mutate: (doc) => {
+      const out = applyListingChange(doc, ch, nowIso)
+      return { ...out, write: !out.result.noop }
+    },
   })
 }
 

@@ -3,6 +3,8 @@
 
 export const PRICE_CSS = `<style id="hx-price-css">
 .hx-price{flex-wrap:wrap;align-items:baseline}
+.hx-audio{position:fixed;right:16px;bottom:16px;z-index:50;min-height:44px;padding:10px 18px;border:1px solid rgba(255,255,255,.4);background:rgba(10,10,10,.85);color:#f5f3ee;font-size:14px;cursor:pointer}
+@media (prefers-reduced-motion:reduce){.r{opacity:1!important;transform:none!important}}
 .hx-price .price-lbl,.hx-price-cond,.hx-price-break,.hx-price-ask,.hx-ad{font-size:12px!important}
 .hx-price-main{display:flex;flex-direction:column;gap:8px}
 .hx-price-cond{color:rgba(245,245,240,.75);letter-spacing:.04em;line-height:1.7;max-width:680px}

@@ -58,8 +58,8 @@ export async function listVehicle(input: ListInput, onPhase: (t: string) => void
   })
 }
 
-// 下書きへ戻す・片付け。一覧に行が無い車（一度も公開していない）は公開先に何も無いので書かない
+// 下書きへ戻す・片付け。一度も公開していない車（読んだ版が 0）も Worker に送る:
+// その間に別の画面で公開されていれば版が進んでいるので 409 になり、販売中のまま管理画面から消えることがない
 export async function unlistVehicle(vehicle: Vehicle, status: Extract<ListingStatus, 'draft' | 'archived'>, expectedVersion: number) {
-  if (expectedVersion === 0) return { listingVersion: 0, status, notice: null }
   return updateListing({ slug: vehicle.slug, vehicleId: vehicle.id, expectedVersion, status })
 }

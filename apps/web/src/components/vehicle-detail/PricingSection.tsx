@@ -79,8 +79,11 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
     try {
       // 下書きでも、公開の時と同じ関数で基本情報から仕様を作って送る（初めて公開した時から価格が出る）
       const saved = await savePricing(slug, { ...current, vehicleId }, version, specOf(basicInfo))
-      setVersion(saved.version)
-      setOk(published ? '保存しました。サイトの表示も新しくなりました。' : '保存しました。公開した時にサイトへ出ます。')
+      setVersion(saved.entry.version)
+      // 公開中・売約の車は、Worker が確かめた実際の表示に合わせて案内する
+      setOk(saved.shown === true ? '保存しました。サイトの価格も新しくなりました。'
+        : saved.shown === false ? '保存しました。サイトでは「価格はお問い合わせください」のままです（ASK・項目の不足・登録月の期限切れ）。'
+          : published ? '保存しました。' : '保存しました。公開した時にサイトへ出ます。')
       onSaved()
     } catch (e) {
       setError(e instanceof Error ? e.message : '価格を保存できませんでした')

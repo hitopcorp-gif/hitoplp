@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
@@ -36,6 +36,8 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
   const [listingVersion, setListingVersion] = useState<number | null>(null)
   const slug = vehicle?.slug
   const vehicleId = vehicle?.id
+  const statusRef = useRef(vehicle?.status)
+  statusRef.current = vehicle?.status
 
   const reloadListing = useCallback(async () => {
     if (!slug) return
@@ -43,13 +45,23 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
       const s = await getListingState(slug)
       // 同じURLの行が別の車のもの（この車は一度も公開していない）なら、この車の版は 0 として扱う
       // （片付けは Firestore だけで済み、公開しようとすれば Worker が「別の車が使っています」で断る）
-      setListingVersion(s.vehicleId && s.vehicleId !== vehicleId ? 0 : s.listingVersion)
+      const mine = !s.vehicleId || s.vehicleId === vehicleId
+      setListingVersion(mine ? s.listingVersion : 0)
       setNotice(s.notice ?? '')
+      // 状態の正は一覧。前の操作が「公開先は済んだが Firestore の保存だけ失敗」で終わっていても、
+      // ボタンは一覧の状態で動くように画面を合わせ、Firestore も直しておく
+      const truth = mine && s.status ? (s.status === 'archived' ? 'draft' : s.status) : null
+      if (truth && vehicleId && statusRef.current !== truth) {
+        setVehicle((prev) => (prev ? { ...prev, status: truth } : prev))
+        await updateDoc(doc(db, VEHICLES, vehicleId), { status: truth, updatedAt: serverTimestamp() }).catch((e: unknown) => {
+          console.warn('status repair failed:', message(e, ''))
+        })
+      }
     } catch (e) {
       setListingVersion(null)
       setPublishError(message(e, '公開状態を読めませんでした。画面を読み直してください。'))
     }
-  }, [slug, vehicleId])
+  }, [slug, vehicleId, setVehicle])
 
   useEffect(() => { void reloadListing() }, [reloadListing])
 

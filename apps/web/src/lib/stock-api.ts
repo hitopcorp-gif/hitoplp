@@ -103,12 +103,12 @@ export async function savePricing(
   input: PricingInput & { vehicleId: string },
   expectedVersion: number,
   currentSpec: PublishedSpec, // 公開の時と同じ関数（specOf）で基本情報から作る
-): Promise<PricingEntry> {
-  const r = await json<{ pricing: PricingEntry }>(
+): Promise<{ entry: PricingEntry; shown: boolean | null }> {
+  const r = await json<{ pricing: PricingEntry; shown?: boolean | null }>(
     await send(`/api/pricing/${encodeURIComponent(slug)}`, 'PUT', { ...input, expectedVersion, currentSpec }),
     '価格を保存できませんでした',
   )
-  return r.pricing
+  return { entry: r.pricing, shown: r.shown ?? null }
 }
 
 // ── 分類（自動で振り分け、必要な時だけ手で直す）──

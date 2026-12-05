@@ -1,4 +1,4 @@
-import { audioScript, consultHtml, ctaHtml, footerHtml, navHtml, priceHtml, soldGuideHtml } from './lp-parts'
+import { audioScript, audioStandalone, consultHtml, ctaHtml, footerHtml, navHtml, priceHtml, soldGuideHtml } from './lp-parts'
 import { FULL_CSS, PRICE_CSS } from './lp-style'
 import { dropMoneySentences, replaceMoneyInBody } from './money'
 import { detectMaker } from './makers'
@@ -105,6 +105,7 @@ function audioBlock(html: string, audioUrl: string | null): string {
     return html.slice(0, scriptStart) + audioScript(audioUrl) + html.slice(scriptEnd + '</script>'.length)
   }
   // 音声を出さない・目印が見つからない: ボタンと音源を読むスクリプトの両方を外す
+  // （音声があるのに本文に部品が無い時は、外した後で小さな再生ボタンを足す）
   let out = html.replace(/\s*<button id="hero-audio-cta"[\s\S]*?<\/button>/, '')
   const s2 = out.indexOf('<!-- Audio Player Styles -->')
   const a2 = out.indexOf('new Audio(')
@@ -116,7 +117,8 @@ function audioBlock(html: string, audioUrl: string | null): string {
     const end = out.indexOf('</script>', a2)
     out = out.slice(0, ss) + out.slice(end + '</script>'.length)
   }
-  return out.replace(/<div id="audio-float"[\s\S]*?<\/div>\s*/, '')
+  out = out.replace(/<div id="audio-float"[\s\S]*?<\/div>\s*/, '')
+  return audioUrl ? out.replace('</body>', `${audioStandalone(audioUrl)}\n</body>`) : out
 }
 
 function fillAlts(html: string, name: string): string {
@@ -181,5 +183,7 @@ export function rewriteLp(raw: string, ctx: RewriteContext): string {
     }
     html = fillAlts(html, display)
   }
-  return html.replace('</head>', `${PRICE_CSS}\n${full ? FULL_CSS : ''}\n</head>`)
+  // JS が無い時も本文が全部見える（.r は JS で表示する作りのため）
+  const noJs = '<noscript><style>.r,.r-in{opacity:1!important;transform:none!important}</style></noscript>'
+  return html.replace('</head>', `${PRICE_CSS}\n${full ? FULL_CSS : ''}\n${noJs}\n</head>`)
 }

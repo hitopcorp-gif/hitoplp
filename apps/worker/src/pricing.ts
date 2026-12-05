@@ -170,6 +170,8 @@ export function effectivePrice(entry: PricingEntry | undefined, row: ListingRow,
   if (!adItemsComplete(entry.adItems)) return { kind: 'none', reason: 'ad-items' }
   const spec = row.publishedSpec
   if (!spec) return { kind: 'none', reason: 'no-published-spec' }
+  // 車名・走行距離・車検（publishedSpec から出す必要表示事項）が空なら出さない
+  if (!spec.name.trim() || !spec.mileage.trim() || !spec.shaken.trim()) return { kind: 'none', reason: 'ad-items' }
   if (entry.pricedSpec && (entry.pricedSpec.year !== spec.year || entry.pricedSpec.hasRepairHistory !== spec.hasRepairHistory)) {
     return { kind: 'none', reason: 'spec-changed' }
   }
