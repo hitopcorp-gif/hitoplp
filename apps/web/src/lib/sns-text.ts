@@ -1,6 +1,4 @@
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
-import { VEHICLES } from '@/lib/collections'
+import { saveVehicleEdits } from '@/lib/vehicle-save'
 import { apiFetch } from './api'
 import type { CarBasicInfo, Vehicle } from '@/types'
 
@@ -38,11 +36,13 @@ async function generateSnsTexts(b: CarBasicInfo): Promise<{ igCaption: string; i
   return (await resp.json()) as { igCaption: string; igHashtags: string; tweetText: string; reelNarration: string }
 }
 
-// 価格なしで作った投稿文なら null（そのまま使う）。旧い投稿文なら作り直して保存し、新しい文を返す
-export async function refreshLegacySns(vehicle: Vehicle): Promise<SnsTexts | null> {
-  if (vehicle.generatedContent?.snsPriceFree) return null
+export type SnsRefresh = SnsTexts & { tweetText: string; editRev: number }
+
+// 旧い投稿文を、価格を渡さずに作り直して保存する（編集番号つき。別の画面が先に保存していれば断る）。
+// 画面側は返した値で、車両データと編集中の本文の両方を合わせる（タブを開き直しても旧い文に戻らないように）
+export async function refreshLegacySns(vehicle: Vehicle): Promise<SnsRefresh> {
   const t = await generateSnsTexts(vehicle.basicInfo)
-  await updateDoc(doc(db, VEHICLES, vehicle.id), {
+  const editRev = await saveVehicleEdits(vehicle.id, vehicle.editRev ?? 0, {
     'generatedContent.igCaption': t.igCaption,
     'generatedContent.igHashtags': t.igHashtags,
     'generatedContent.tweetText': t.tweetText,
@@ -51,7 +51,6 @@ export async function refreshLegacySns(vehicle: Vehicle): Promise<SnsTexts | nul
     caption: t.igCaption,
     hashtags: t.igHashtags,
     reelNarration: t.reelNarration,
-    updatedAt: serverTimestamp(),
   })
-  return { caption: t.igCaption, hashtags: t.igHashtags, reelNarration: t.reelNarration }
+  return { caption: t.igCaption, hashtags: t.igHashtags, reelNarration: t.reelNarration, tweetText: t.tweetText, editRev }
 }

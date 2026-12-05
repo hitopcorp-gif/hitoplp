@@ -17,7 +17,7 @@ import { useAdminAudio } from '@/components/vehicle-detail/useAdminAudio'
 import { PricingSection } from '@/components/vehicle-detail/PricingSection'
 import { useStockActions } from '@/components/vehicle-detail/useStockActions'
 import { saveVehicleEdits } from '@/lib/vehicle-save'
-import { refreshLegacySns, type SnsTexts } from '@/lib/sns-text'
+import { refreshLegacySns, type SnsRefresh } from '@/lib/sns-text'
 import { LP_PUBLIC_BASE, LP_PUBLIC_LABEL } from '@/lib/utils'
 import {
   ChevronLeft, Eye, Globe, RotateCcw, BadgeCheck, Edit, Sparkles, Check, Trash2, Volume2,
@@ -74,6 +74,16 @@ export function VehicleDetailPage() {
     onArchived: () => navigate('/'),
   })
 
+  // SNS の投稿文を価格なしで作り直した後、車両データと編集中の本文の両方を同じ中身にする
+  // （本文タブの保存で旧い投稿文に戻さない。本文に保存していない直しがある時は、それを残したまま投稿文だけ合わせる）
+  function applySnsRefresh(r: SnsRefresh) {
+    if (!vehicle?.generatedContent) return
+    const sns = { igCaption: r.caption, igHashtags: r.hashtags, tweetText: r.tweetText, reelNarration: r.reelNarration, snsPriceFree: true }
+    const saved = { ...vehicle.generatedContent, ...sns }
+    setVehicle((prev) => (prev ? { ...prev, generatedContent: saved, caption: r.caption, hashtags: r.hashtags, reelNarration: r.reelNarration, editRev: r.editRev } : prev))
+    setEditedContent(dirty.content && editedContent ? { ...editedContent, ...sns } : saved)
+  }
+
   async function handleRegenerate() {
     if (!vehicle) return
     setRegenerating(true)
@@ -83,9 +93,11 @@ export function VehicleDetailPage() {
         situation: vehicle.situation,
         colorTemplate: vehicle.colorTemplate,
       })
-      const editRev = await saveVehicleEdits(id!, vehicle.editRev ?? 0, { generatedContent: content })
+      // SNS の投稿文・リール原稿（上の階層に保存した旧い文）も、作り直した価格なしの文にそろえる
+      const sns = { caption: content.igCaption, hashtags: content.igHashtags, reelNarration: content.reelNarration ?? '' }
+      const editRev = await saveVehicleEdits(id!, vehicle.editRev ?? 0, { generatedContent: content, ...sns })
       setEditedContent(content)
-      setVehicle((prev) => prev ? { ...prev, generatedContent: content, editRev } : prev)
+      setVehicle((prev) => prev ? { ...prev, generatedContent: content, ...sns, editRev } : prev)
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : '文章を作り直せませんでした')
     } finally {
@@ -342,7 +354,7 @@ export function VehicleDetailPage() {
         )}
 
         {tab === 'sns' && vehicle.generatedContent && (
-          <SnsTab vehicle={vehicle} vehicleId={id!} />
+          <SnsTab vehicle={vehicle} vehicleId={id!} onSnsRefreshed={applySnsRefresh} />
         )}
       </main>
 
@@ -414,7 +426,7 @@ export function VehicleDetailPage() {
 }
 
 
-function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string }) {
+function SnsTab({ vehicle, vehicleId, onSnsRefreshed }: { vehicle: Vehicle; vehicleId: string; onSnsRefreshed: (r: SnsRefresh) => void }) {
   const content = vehicle.generatedContent!
   const [reelPhase, setReelPhase] = useState('')
   const [reelError, setReelError] = useState('')
@@ -437,30 +449,35 @@ function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string })
   const [ogpImageUrl, setOgpImageUrl] = useState(vehicle.ogpImageUrl ?? '')
 
   const [copied, setCopied] = useState('')
-  // 価格を渡さずに作った投稿文か。前の版の投稿文は、コピー・リール音声の時に価格なしで作り直してから使う
-  const [snsFresh, setSnsFresh] = useState(Boolean(content.snsPriceFree))
+  // 価格を渡さずに作った投稿文か（車両データの印。作り直すと親の車両データも変わる）。
+  // 前の版の投稿文は、コピー・リール音声の時に価格なしで作り直してから使う
+  const snsFresh = Boolean(content.snsPriceFree)
+  const [refreshingSns, setRefreshingSns] = useState(false)
   const [copyNotice, setCopyNotice] = useState('')
-  async function ensureFreshSns(): Promise<SnsTexts | null> {
+  async function ensureFreshSns(): Promise<SnsRefresh | null> {
     if (snsFresh) return null
-    const t = await refreshLegacySns(vehicle)
-    setSnsFresh(true)
-    if (t) {
-      setCaption(t.caption)
-      setHashtags(t.hashtags)
-      setReelNarrationText(t.reelNarration)
+    setRefreshingSns(true)
+    try {
+      const r = await refreshLegacySns(vehicle)
+      onSnsRefreshed(r)
+      setCaption(r.caption)
+      setHashtags(r.hashtags)
+      setReelNarrationText(r.reelNarration)
       setCopyNotice('前の版で作った投稿文だったので、価格なしで作り直しました。')
+      return r
+    } finally {
+      setRefreshingSns(false)
     }
-    return t
   }
   async function copyCaption() {
-    let t: SnsTexts | null
+    let r: SnsRefresh | null
     try {
-      t = await ensureFreshSns()
+      r = await ensureFreshSns()
     } catch (e) {
       window.alert(e instanceof Error ? e.message : '投稿文を作り直せませんでした')
       return
     }
-    await copyText(`${t?.caption ?? caption}\n\n${t?.hashtags ?? hashtags}`, 'caption')
+    await copyText(`${r?.caption ?? caption}\n\n${r?.hashtags ?? hashtags}`, 'caption')
   }
   const [savedCaption, setSavedCaption] = useState(false)
   const [mergingVideo, setMergingVideo] = useState(false)
@@ -620,7 +637,13 @@ function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string })
       window.alert(`コピーできませんでした（${e instanceof Error ? e.message : String(e)}）`)
       return
     }
-    await navigator.clipboard.writeText(out)
+    try {
+      await navigator.clipboard.writeText(out)
+    } catch {
+      // 作り直しに時間がかかると、ブラウザがコピーを断ることがある（作り直した文は画面に出ているので、押し直せばすぐコピーできる）
+      window.alert('コピーできませんでした。もう一度「コピー」を押してください。')
+      return
+    }
     setCopied(label)
     setTimeout(() => setCopied(''), 2000)
   }
@@ -777,7 +800,7 @@ function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string })
             placeholder="リールナレーションテキスト..."
           />
           <div className="flex items-center gap-3">
-            <Button size="sm" onClick={handleGenerateReelAudio} disabled={generatingReelAudio || !reelNarrationText.trim()}>
+            <Button size="sm" onClick={handleGenerateReelAudio} disabled={generatingReelAudio || refreshingSns || !reelNarrationText.trim()}>
               <Volume2 className={`w-3.5 h-3.5 ${generatingReelAudio ? 'animate-pulse' : ''}`} />
               {generatingReelAudio ? '生成中...' : '音声を生成'}
             </Button>
@@ -913,6 +936,7 @@ function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string })
               variant="ghost"
               size="sm"
               onClick={() => void copyCaption()}
+              disabled={refreshingSns}
               className="border-white/20 text-white/50"
             >
               <Copy className="w-3.5 h-3.5" /> {copied === 'caption' ? 'コピー済み' : 'コピー'}
