@@ -138,13 +138,24 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
             </select>
           </Field>
           {form.adItems.warranty.has && (
-            <Field title="保証の内容（期間・距離）"><input className={input} value={form.adItems.warranty.detail} onChange={(e) => setAd({ warranty: { has: true, detail: e.target.value } })} placeholder="例 3か月または3,000km（期間と距離の両方）" /></Field>
+            <>
+              <Field title="保証期間"><input className={input} value={form.adItems.warranty.period} onChange={(e) => setAd({ warranty: { ...form.adItems.warranty, period: e.target.value } })} placeholder="例 3か月" /></Field>
+              <Field title="保証走行距離"><input className={input} value={form.adItems.warranty.distance} onChange={(e) => setAd({ warranty: { ...form.adItems.warranty, distance: e.target.value } })} placeholder="例 3,000km（無制限なら「無制限」）" /></Field>
+            </>
           )}
           <Field title="塗色"><input className={input} value={form.adItems.color} onChange={(e) => setAd({ color: e.target.value })} /></Field>
           <Field title="車台番号の下3桁"><input className={input} value={form.adItems.chassisLast3} onChange={(e) => setAd({ chassisLast3: e.target.value.trim().slice(-3) })} /></Field>
-          <div className="col-span-2">
-            <Field title="メーター交換（あれば交換前後の距離）"><input className={input} value={form.adItems.meterNote} onChange={(e) => setAd({ meterNote: e.target.value })} /></Field>
-          </div>
+          <Field title="メーター交換">
+            <select className={input} value={form.adItems.meter.exchanged ? 'yes' : 'no'} onChange={(e) => setAd({ meter: { ...form.adItems.meter, exchanged: e.target.value === 'yes' } })}>
+              <option value="no">なし</option><option value="yes">あり</option>
+            </select>
+          </Field>
+          {form.adItems.meter.exchanged && (
+            <>
+              <Field title="交換前の距離"><input className={input} value={form.adItems.meter.before} onChange={(e) => setAd({ meter: { ...form.adItems.meter, before: e.target.value } })} placeholder="例 12万km（分からなければ「不明」）" /></Field>
+              <Field title="交換後の距離"><input className={input} value={form.adItems.meter.after} onChange={(e) => setAd({ meter: { ...form.adItems.meter, after: e.target.value } })} placeholder="例 3万km" /></Field>
+            </>
+          )}
         </div>
       )}
       {missing.length > 0 && (

@@ -38,14 +38,19 @@ describe('価格欄', () => {
     expect(missingItems({ ...p, isAsk: true })).toEqual([])
     const full = {
       ...p, totalPriceYen: 599000, registrationRegion: '福岡県内', deliveryTerms: '店頭納車',
-      adItems: { firstRegistration: '2009-04', inspection: 'with' as const, warranty: { has: false, detail: '' }, recycle: 'deposited' as const, color: '黒', chassisLast3: '123', meterNote: '' },
+      adItems: { firstRegistration: '2009-04', inspection: 'with' as const, warranty: { has: false, period: '', distance: '' }, recycle: 'deposited' as const, color: '黒', chassisLast3: '123', meter: { exchanged: false, before: '', after: '' } },
     }
     expect(missingItems(full)).toEqual([])
     expect(missingItems({ ...full, bodyPriceYen: 700000 })).toContain('車両本体（支払総額より大きい）')
-    // 保証ありは期間と距離の両方（Worker の warrantyComplete と同じ判定）
-    const warranty = (detail: string) => missingItems({ ...full, adItems: { ...full.adItems, warranty: { has: true, detail } } })
-    expect(warranty('3か月')).toContain('保証の期間と距離（例 3か月または3,000km）')
-    expect(warranty('半年・走行距離無制限')).toEqual([])
+    // 保証ありは保証期間と保証走行距離の両方、メーター交換ありは交換前・交換後の両方（Worker と同じ）
+    const warranty = (period: string, distance: string) => missingItems({ ...full, adItems: { ...full.adItems, warranty: { has: true, period, distance } } })
+    expect(warranty('3か月', '')).toContain('保証走行距離')
+    expect(warranty('3か月', '3,000km')).toEqual([])
+    const spec = { name: 'Wish', mileage: '3万km（メーター交換）', shaken: '2027年3月', transmission: 'AT' }
+    expect(missingItems(full, false, spec)).toContain('メーター交換（走行距離に「交換」「不明」などがあります）')
+    const meter = (before: string) => missingItems({ ...full, adItems: { ...full.adItems, meter: { exchanged: true, before, after: '3万km' } } }, false, spec)
+    expect(meter('')).toContain('メーター交換前・交換後の距離')
+    expect(meter('12万km')).toEqual([])
     // 主な仕様区分（エンジン・ミッション・駆動のどれか）
     expect(missingItems(full, false, { name: 'Wish', mileage: '6.5万km', shaken: '2027年3月' })).toContain('エンジン・ミッション・駆動のどれか（基本情報）')
     expect(missingItems(full, false, { name: 'Wish', mileage: '6.5万km', shaken: '2027年3月', transmission: 'AT' })).toEqual([])

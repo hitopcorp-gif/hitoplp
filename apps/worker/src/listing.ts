@@ -39,7 +39,9 @@ export type ListingRow = {
   updatedAt?: string
 }
 
-export type ListingDoc = { version: 1; rows: ListingRow[]; migrationEpoch?: number }
+// purged: 完全に削除した車の車両ID（遅れて届いた公開・戻すを断るため。新しい順に最大 PURGED_MAX 件）
+export type ListingDoc = { version: 1; rows: ListingRow[]; migrationEpoch?: number; purged?: string[] }
+export const PURGED_MAX = 2000
 
 export const isListed = (r: ListingRow) => r.status === 'published' || r.status === 'sold'
 
@@ -108,7 +110,7 @@ function parseRow(v: unknown): ListingRow {
 
 export function parseListing(raw: unknown): ListingDoc {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('not an object')
-  const d = raw as { version?: unknown; rows?: unknown; migrationEpoch?: unknown }
+  const d = raw as { version?: unknown; rows?: unknown; migrationEpoch?: unknown; purged?: unknown }
   if (d.version !== 1 || !Array.isArray(d.rows)) throw new Error('version/rows')
   const rows = d.rows.map(parseRow)
   const seen = new Set<string>()
@@ -116,7 +118,12 @@ export function parseListing(raw: unknown): ListingDoc {
     if (seen.has(r.slug)) throw new Error(`duplicate slug ${r.slug}`)
     seen.add(r.slug)
   }
-  return { version: 1, rows, ...(typeof d.migrationEpoch === 'number' ? { migrationEpoch: d.migrationEpoch } : {}) }
+  const purged = Array.isArray(d.purged) ? d.purged.filter((v): v is string => typeof v === 'string' && v.length <= 128).slice(0, PURGED_MAX) : []
+  return {
+    version: 1, rows,
+    ...(typeof d.migrationEpoch === 'number' ? { migrationEpoch: d.migrationEpoch } : {}),
+    ...(purged.length ? { purged } : {}),
+  }
 }
 
 export const emptyListing = (): ListingDoc => ({ version: 1, rows: [] })
@@ -130,6 +137,7 @@ export async function readListing(bucket: R2Bucket): Promise<ReadResult<ListingD
 
 export const OTHER_VEHICLE_MESSAGE = 'このURLは別の車が使っています。'
 export const ARCHIVED_MESSAGE = 'この車は片付け済みです。社長の画面で「戻す」を押してから操作してください。'
+export const PURGED_MESSAGE = 'この車は完全に削除されています。画面を読み直してください。'
 export const PURGING_MESSAGE = 'この車は完全な削除の途中です。少し待ってから画面を読み直してください。'
 export const STALE_MESSAGE = '他の画面で公開状態が変わりました。読み直してください。'
 
@@ -157,6 +165,8 @@ function newerAudio(prev: string | undefined, next: string | undefined): string 
 // 状態の更新を1回の書き込みにする（読んだ版の照合 → 版を1増やす）。nowIso は呼び出し側が渡す
 export function applyListingChange(doc: ListingDoc, ch: ListingChange, nowIso: string): { doc: ListingDoc; result: ListingChangeResult } {
   const previous = doc.rows.find((r) => r.slug === ch.slug) ?? null
+  // 完全に削除した車は、遅れて届いた公開・片付けも受け付けない
+  if (doc.purged?.includes(ch.vehicleId)) throw new ConflictError(PURGED_MESSAGE)
   // 一度も公開していない車を下書きへ戻すのは、公開先に何も無いので書かずに通す。
   // 片付けは、行が無ければ本文の無い「片付けた」行を書く（古い画面が版 0 で初回公開するのを 409 で断る）。
   // 同じURLの行が別の車のものなら書けないので通すだけ（その車の公開は「別の車が使っています」で断られる）。
@@ -255,6 +265,7 @@ export async function restoreArchivedRow(bucket: R2Bucket, slug: string, vehicle
     mutate: (doc) => {
       const row = doc.rows.find((r) => r.slug === slug)
       if (row?.purging) throw new ConflictError(PURGING_MESSAGE)
+      if (doc.purged?.includes(vehicleId)) throw new ConflictError(PURGED_MESSAGE)
       if (!row || row.vehicleId !== vehicleId || row.status !== 'archived') return { doc, result: row?.vehicleId === vehicleId ? row.listingVersion : 0, write: false }
       const next = { ...row, status: 'draft' as const, listingVersion: row.listingVersion + 1, statusChangedAt: nowIso, updatedAt: nowIso }
       return { doc: { ...doc, rows: doc.rows.map((r) => (r.slug === slug ? next : r)) }, result: next.listingVersion }

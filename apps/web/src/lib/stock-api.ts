@@ -73,11 +73,11 @@ export async function updateListing(ch: ListingChange): Promise<{ listingVersion
 export type AdItems = {
   firstRegistration: string // YYYY-MM
   inspection: 'with' | 'without' | ''
-  warranty: { has: boolean; detail: string }
+  warranty: { has: boolean; period: string; distance: string } // 保証期間・保証走行距離
   recycle: 'deposited' | 'not_deposited' | ''
   color: string
   chassisLast3: string
-  meterNote: string
+  meter: { exchanged: boolean; before: string; after: string } // メーター交換（交換前・交換後の距離）
 }
 
 export type PricingInput = {

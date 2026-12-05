@@ -44,6 +44,7 @@ describe('金額の表記', () => {
     expect(narrationHasMoney('車両本体はヨンヒャクロクジュウハチマンゴセン')).toBe(true)
     expect(narrationHasMoney('車両本体はヨンヒャクロクジュウハチ マン ゴセン')).toBe(true)
     expect(narrationHasMoney('価格は468・万')).toBe(true)
+    expect(narrationHasMoney('総額はヨンヒャクロクジュウハチ･マンです')).toBe(true)
     expect(narrationHasMoney('ハイトップコーポレーション。マイ パッション イズ ワン コード。')).toBe(false)
   })
 

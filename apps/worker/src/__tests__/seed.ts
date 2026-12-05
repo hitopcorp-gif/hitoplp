@@ -58,8 +58,8 @@ export function pricing(vehicleId: string, over: Partial<PricingEntry> = {}): Pr
     deliveryTerms: '店頭納車',
     isAsk: false,
     adItems: {
-      firstRegistration: '2009-04', inspection: 'with', warranty: { has: false, detail: '' },
-      recycle: 'deposited', color: 'ブラック', chassisLast3: '123', meterNote: '',
+      firstRegistration: '2009-04', inspection: 'with', warranty: { has: false, period: '', distance: '' },
+      recycle: 'deposited', color: 'ブラック', chassisLast3: '123', meter: { exchanged: false, before: '', after: '' },
     },
     pricedSpec: { year: 2009, hasRepairHistory: false },
     version: 1,

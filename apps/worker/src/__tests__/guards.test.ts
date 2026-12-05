@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import app from '../index'
 import { PRICING_KEY, effectivePrice } from '../pricing'
-import { hasMoney, replaceMoneyInBody } from '../money'
+import { hasMoney } from '../money'
 import { rewriteLp } from '../lp-rewrite'
 import { readFlags } from '../flags'
 import { fixture, listingOf, pricing, row, spec, WISH } from './seed'
@@ -46,6 +46,10 @@ describe('公開状態の取り違えを防ぐ', () => {
     expect((await putStatus('archived', 4)).status).toBe(200)
     // 社長の完全な削除で印も消える
     expect((await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=${VID}`, undefined, await auth())).status).toBe(200)
+    expect((await listingOf(t.bucket)).rows).toEqual([])
+    // 完全に削除した車は、遅れて届いた初回公開（版 0）も「戻す」も断られる
+    expect((await putStatus('published', 0)).status).toBe(409)
+    expect((await restore(await auth())).status).toBe(409)
     expect((await listingOf(t.bucket)).rows).toEqual([])
   })
 
@@ -117,19 +121,29 @@ describe('価格の表示条件', () => {
     // 主な仕様区分（エンジン・ミッション・駆動のどれも無い）が欠けても出さない
     const noClass = row(WISH, { publishedSpec: spec({ transmission: undefined }) })
     expect(effectivePrice(pricing(noClass.vehicleId), noClass, Date.UTC(2026, 11, 6)).kind).toBe('none')
-    // メーター交換車は、交換前後の距離が無ければ出さない
+    // メーター交換車は、交換前・交換後の距離の欄が両方入っていなければ出さない。
+    // 走行距離の文に「メーター交換」とあるのに交換を選んでいない時も出さない
     const meter = row(WISH, { vehicleId: VID, publishedSpec: spec({ mileage: '3万km（メーター交換）' }) })
+    const m = (exchanged: boolean, before: string, after: string) => ({ ...pricing(VID), adItems: { ...pricing(VID).adItems, meter: { exchanged, before, after } } })
     expect(effectivePrice(pricing(VID), meter, Date.UTC(2026, 11, 6)).kind).toBe('none')
-    const meterOk = { ...pricing(VID), adItems: { ...pricing(VID).adItems, meterNote: '交換前 12万km・交換後 3万km' } }
+    expect(effectivePrice(m(true, '', '3万km'), meter, Date.UTC(2026, 11, 6)).kind).toBe('none')
+    const meterOk = m(true, '12万km', '3万km')
     expect(effectivePrice(meterOk, meter, Date.UTC(2026, 11, 6)).kind).toBe('valid')
-    const meterHalf = { ...pricing(VID), adItems: { ...pricing(VID).adItems, meterNote: '交換後3万km' } }
-    expect(effectivePrice(meterHalf, meter, Date.UTC(2026, 11, 6)).kind).toBe('none')
-    // 保証「あり」は期間と距離が要る
-    const w = (detail: string) => ({ ...pricing(VID), adItems: { ...pricing(VID).adItems, warranty: { has: true, detail } } })
+    const meterHtml = rewriteLp(fixture(WISH), { row: meter, price: effectivePrice(meterOk, meter, Date.UTC(2026, 11, 6)), flags: readFlags({}), categoryUrl: null, year: 2026 })
+    expect(meterHtml).toContain('交換前 12万km・交換後 3万km')
+    // 保証「あり」は保証期間と保証走行距離の欄が両方要る
+    const w = (period: string, distance: string) => ({ ...pricing(VID), adItems: { ...pricing(VID).adItems, warranty: { has: true, period, distance } } })
     const r2 = row(WISH, { vehicleId: VID, publishedSpec: spec() })
-    for (const d of ['保証付き', '3か月', '3,000km', '3か月・修理回数無制限', '3か月・走行時の修理無制限']) expect(effectivePrice(w(d), r2, Date.UTC(2026, 11, 6)).kind, d).toBe('none')
-    for (const d of ['半年・走行距離無制限', '1年 10,000km']) expect(effectivePrice(w(d), r2, Date.UTC(2026, 11, 6)).kind, d).toBe('valid')
-    expect(effectivePrice(w('3か月または3,000km'), r2, Date.UTC(2026, 11, 6)).kind).toBe('valid')
+    expect(effectivePrice(w('3か月', ''), r2, Date.UTC(2026, 11, 6)).kind).toBe('none')
+    expect(effectivePrice(w('', '3,000km'), r2, Date.UTC(2026, 11, 6)).kind).toBe('none')
+    const wOk = w('3か月', '3,000km')
+    expect(effectivePrice(wOk, r2, Date.UTC(2026, 11, 6)).kind).toBe('valid')
+    expect(rewriteLp(fixture(WISH), { row: r2, price: effectivePrice(wOk, r2, Date.UTC(2026, 11, 6)), flags: readFlags({}), categoryUrl: null, year: 2026 }))
+      .toContain('保証付き（保証期間 3か月・保証走行距離 3,000km）')
+    // 価格欄に再掲する仕様（エンジン欄など）にある「円」付きの金額も置き換える
+    const optRow = row(WISH, { vehicleId: VID, publishedSpec: spec({ engine: 'V8（オプション50万円）' }) })
+    expect(rewriteLp(fixture(WISH), { row: optRow, price: effectivePrice(pricing(VID), optRow, Date.UTC(2026, 11, 6)), flags: readFlags({}), categoryUrl: null, year: 2026 }))
+      .not.toContain('50万円')
     const ok = row(WISH, { publishedSpec: spec({ engine: '1.8L', transmission: 'AT', drive: 'FWD' }) })
     const html = rewriteLp(fixture(WISH), { row: ok, price: effectivePrice(pricing(ok.vehicleId), ok, Date.UTC(2026, 11, 6)), flags: readFlags({}), categoryUrl: null, year: 2026 })
     expect(html).toContain('Toyota Wish 1.8S（1.8L・AT・FWD）')
@@ -157,21 +171,30 @@ describe('価格の表示条件', () => {
 })
 
 describe('金額と音声の漏れ', () => {
-  it('「468万」のように円の付かない金額も見つけ、走行距離などは見つけない', () => {
-    for (const s of ['468万', '総額468万で', '49.9万！', '468万5000', '468万5千', '468万 5,000で', '468万五千', '四百六十八万五千', '価格は四百六十八万', '走行距離も少なく価格は468万']) expect(hasMoney(s), s).toBe(true)
-    for (const s of ['6.5万km', '10万キロ', '3万台', '1万回', '3万5000km', '3万5千キロ', '1万2000回', '3万5,000km', '走行3万5000', '走行距離：13万', '万一の故障', '走行距離はおよそ3万', '走行距離は納車当時の記録によるとおよそ3万']) expect(hasMoney(s), s).toBe(false)
-    expect(replaceMoneyInBody('3万5,000km')).toBe('3万5,000km')
-    // 仕様欄の走行距離は単位が無くても残る（配信時の書き換え）
-    const html = fixture(WISH).replace(/(<span class="sp-k[^"]*">走行距離<\/span><span class="sp-v">)[^<]*/, '$13万5000')
+  it('読み上げ原稿では円の付かない金額も金額とみなす（公開音声に付けない側に倒す）', () => {
+    for (const s of ['468万', '総額468万で', '49.9万！', '468万5000', '468万5千', '468万五千', '四百六十八万五千', '価格は四百六十八万']) expect(hasMoney(s), s).toBe(true)
+    for (const s of ['6.5万km', '10万キロ', '3万台', '1万回', '3万5000km', '1万2000回', '万一の故障']) expect(hasMoney(s), s).toBe(false)
+  })
+
+  it('配信の説明文は本文から作らず決まった型から作る。本文は「¥」「円」付きだけを置き換え、走行距離は壊さない', () => {
     const r = row(WISH, { publishedSpec: spec() })
-    const out = rewriteLp(html, { row: r, price: { kind: 'ask', reason: 'ask' }, flags: readFlags({}), categoryUrl: null, year: 2026 })
+    const ask = { kind: 'ask' as const, reason: 'ask' }
+    // 保存済みの説明文に旧価格（円なし・円あり）があっても、meta・og・twitter・JSON-LD には出ない
+    const html = fixture(WISH)
+      .replace(/(<meta name="description" content=")[^"]*/, '$1お値段468万5000の特選車。¥499,000')
+      .replace(/(<meta property="og:description" content=")[^"]*/, '$1総額四百六十八万')
+      .replace(/(<span class="sp-k[^"]*">走行距離<\/span><span class="sp-v">)[^<]*/, '$13万5000')
+    const out = rewriteLp(html, { row: r, price: ask, flags: readFlags({}), categoryUrl: null, year: 2026 })
+    const metas = [...out.matchAll(/<meta (?:name|property)="(?:description|og:description|twitter:description)" content="([^"]*)"/g)].map((m) => m[1])
+    expect(metas.length).toBeGreaterThan(0)
+    for (const m of metas) {
+      expect(m).toContain('価格はお問い合わせください')
+      expect(m).not.toMatch(/468|四百|499/)
+    }
+    const ld = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(out)?.[1] ?? ''
+    expect(ld).not.toMatch(/468|四百|499,000/)
+    expect(out).not.toContain('¥499,000')
     expect(out).toContain('<span class="sp-v">3万5000</span>')
-    // 仕様欄でも「円」の付いた金額は外す
-    const html2 = fixture(WISH).replace(/(<span class="sp-k[^"]*">エンジン<\/span><span class="sp-v">)[^<]*/, '$1V8（オプション50万）')
-    const out2 = rewriteLp(html2, { row: r, price: { kind: 'ask', reason: 'ask' }, flags: readFlags({}), categoryUrl: null, year: 2026 })
-    expect(out2).not.toContain('50万')
-    expect(replaceMoneyInBody('総額468万5000です')).toBe('総額価格欄の金額です')
-    expect(replaceMoneyInBody('<p>お値段は468万です</p>')).not.toContain('468万')
   })
 
   it('本文に音声の部品が無い車でも、後から付いた音声を押した時だけ読む小さなボタンで出す', () => {

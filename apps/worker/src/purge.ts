@@ -1,5 +1,5 @@
 import { casUpdate, ConflictError, readJson } from './r2-json'
-import { emptyListing, LISTING_KEY, parseListing, PURGING_MESSAGE, type ListingRow } from './listing'
+import { emptyListing, LISTING_KEY, parseListing, PURGED_MAX, PURGING_MESSAGE, type ListingRow } from './listing'
 import { isoFromMs } from './jst'
 import { removePricing } from './pricing'
 import { removeCategories } from './categories'
@@ -42,7 +42,7 @@ async function holdForPurge(bucket: R2Bucket, slug: string, vehicleId: string, t
 }
 
 // ③ 自分が付けた印の行だけを外す（印が違えば、別の削除がやり直したので触らない）
-async function removeHeldRow(bucket: R2Bucket, slug: string, token: string): Promise<void> {
+async function removeHeldRow(bucket: R2Bucket, slug: string, vehicleId: string, token: string): Promise<void> {
   await casUpdate(bucket, {
     key: LISTING_KEY,
     parse: parseListing,
@@ -51,7 +51,9 @@ async function removeHeldRow(bucket: R2Bucket, slug: string, token: string): Pro
     mutate: (doc) => {
       const row = doc.rows.find((r) => r.slug === slug)
       if (!row || row.purging !== token) return { doc, result: null, write: false }
-      return { doc: { ...doc, rows: doc.rows.filter((r) => r.slug !== slug) }, result: null }
+      // 車両IDを「完全に削除した車」に記録する（遅れて届いた公開・戻すを断る）
+      const purged = [vehicleId, ...(doc.purged ?? []).filter((v) => v !== vehicleId)].slice(0, PURGED_MAX)
+      return { doc: { ...doc, rows: doc.rows.filter((r) => r.slug !== slug), purged }, result: null }
     },
   })
 }
@@ -86,6 +88,6 @@ export async function purgeVehicle(bucket: R2Bucket, slug: string, vehicleId: st
   // 旧い名前（lp/{slug}.html 等）は、新しい公開では書けない（upload-policy）ので、別の車の物にはならない
   if (!(await stillHeld(bucket, slug, token))) throw new ConflictError(TAKEN_OVER)
   await bucket.delete([`lp/${slug}.html`, `audio/${slug}.mp3`, `audio/${slug}-reel.mp3`])
-  await removeHeldRow(bucket, slug, token)
+  await removeHeldRow(bucket, slug, vehicleId, token)
   return { filesKept: false }
 }

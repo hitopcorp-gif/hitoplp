@@ -1,6 +1,6 @@
 import { audioScript, audioStandalone, consultHtml, ctaHtml, footerHtml, navHtml, priceHtml, soldGuideHtml } from './lp-parts'
 import { FULL_CSS, PRICE_CSS } from './lp-style'
-import { dropMoneySentences, replaceExplicitMoney, replaceMoneyInBody } from './money'
+import { replaceExplicitMoney } from './money'
 import { detectMaker } from './makers'
 import { canonicalFor, esc, jsonForScript, SITE } from './site'
 import type { EffectivePrice } from './pricing'
@@ -47,6 +47,14 @@ export function pageNames(html: string, row: ListingRow): { name: string; nameJa
 }
 
 export const detailTitle = (displayName: string, year: number) => `${displayName}（${year}年式）｜北九州の中古車｜HI-TOP`
+
+// 説明文の型: 車名・年式・走行距離と、価格の案内（金額は書かない）
+export function summaryText(display: string, year: number, mileage: string, sold: boolean, priced: boolean): string {
+  const facts = [year ? `${year}年式` : '', mileage.trim() ? `走行距離${mileage.trim()}` : ''].filter(Boolean).join('・')
+  const head = facts ? `${display}（${facts}）。` : `${display}。`
+  if (sold) return `${head}この車は売約済みです。北九州のハイトップの在庫ページです。`
+  return `${head}${priced ? '支払総額と諸条件は在庫ページでご案内しています。' : '価格はお問い合わせください。'}北九州のハイトップで販売中です。`
+}
 
 function setMetaContent(html: string, attr: string, key: string, fn: (v: string) => string): string {
   const re = new RegExp(`(<meta ${attr}="${key}" content=")([^"]*)(">)`, 'g')
@@ -146,25 +154,24 @@ export function rewriteLp(raw: string, ctx: RewriteContext): string {
     (_, y: string) => `<p class="hero-label sans">${y}年式・北九州${row.status === 'sold' ? '・売約済み' : ''}</p>`)
     .replace(/HI-TOP Journal/g, 'HI-TOP')
 
-  // title・説明文（金額の文は落とす）
-  const title = detailTitle(display, row.year || row.publishedSpec?.year || 0)
+  // title・説明文。説明文（meta・og・twitter・JSON-LD）は保存済みの本文から作らず、決まった型から毎回作る
+  // （本文の説明文に旧価格が書いてあっても、検索結果・共有に出ない）
+  const year = row.year || row.publishedSpec?.year || 0
+  const title = detailTitle(display, year)
   html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(title)}</title>`)
+  const description = summaryText(display, year, row.publishedSpec?.mileage ?? '', row.status === 'sold', price.kind === 'valid')
   for (const [attr, key] of [['name', 'description'], ['property', 'og:description'], ['name', 'twitter:description']]) {
-    html = setMetaContent(html, attr, key, dropMoneySentences)
+    html = setMetaContent(html, attr, key, () => description)
   }
   html = setMetaContent(html, 'property', 'og:title', () => title)
   html = setMetaContent(html, 'name', 'twitter:title', () => title)
-  const description = extract(html, /<meta name="description" content="([^"]*)"/)
 
   // 構造化データと価格欄は目印に置き換えてから、本文の金額を外す
   html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '<!--HX-LD-->')
   html = html.replace(/<div class="price-blk[^"]*">[\s\S]*?<\/div>/, '<!--HX-PRICE-->')
-  // 走行距離の欄だけは「¥」「円」付きの金額だけを外す（単位の無い「3万5000」は残す）。ほかの欄は本文と同じ判定で外す
-  const kept: string[] = []
-  html = html.replace(/(<span class="sp-k[^"]*">([\s\S]*?)<\/span><span class="sp-v">)([\s\S]*?)(<\/span>)/g, (m, open: string, k: string, v: string, close: string) =>
-    (/走行距離/.test(k) ? `<!--HX-SP${kept.push(open + replaceExplicitMoney(v) + close) - 1}-->` : m))
-  html = replaceMoneyInBody(html)
-  html = html.replace(/<!--HX-SP(\d+)-->/g, (_, i: string) => kept[Number(i)])
+  // 本文に残る「¥」「円」付きの旧価格は置き換える（旧価格の段は上で場所ごと差し替え済み）。
+  // 円の無い「468万」のような社員が書いた表記は判定しない（走行距離などを壊さないため。PR の残りに記載）
+  html = replaceExplicitMoney(html)
   html = html.replace('<!--HX-LD-->', jsonLd(ctx, names, description, image))
   html = html.replace('<!--HX-PRICE-->', priceHtml(price, row.publishedSpec))
 

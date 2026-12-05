@@ -94,6 +94,7 @@ ${basicInfo.tagline ? `\n一行コピー指定: ${basicInfo.tagline}` : ''}
     throw new Error(err || 'AI生成に失敗しました')
   }
 
-  const data = await resp.json()
-  return data as GeneratedContent
+  const data = (await resp.json()) as GeneratedContent
+  // 価格を渡さずに作った文章の印（SNS の投稿文をそのままコピーしてよい）
+  return { ...data, snsPriceFree: true }
 }

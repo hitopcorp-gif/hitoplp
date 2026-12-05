@@ -232,8 +232,9 @@ generateRoutes.post('/api/admin/lp/create', requireWritesOn, requireAdmin, async
   const situation: Situation = body.situation ?? 'possession'
   const colorTemplate: ColorTemplate = body.colorTemplate ?? SITUATION_DEFAULT_COLOR[situation]
   try {
+    // 新しく作った文章は価格を渡さずに作ったもの（SNS の投稿文をそのままコピーしてよい）
     const content = body.overrideContent
-      ?? (await generateLpContent(c.env.ANTHROPIC_API_KEY, body.basicInfo, situation, colorTemplate))
+      ?? { ...(await generateLpContent(c.env.ANTHROPIC_API_KEY, body.basicInfo, situation, colorTemplate)), snsPriceFree: true }
 
     let audioUrl: string | null = null
     let audioKey: string | null = null

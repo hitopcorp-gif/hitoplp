@@ -1,6 +1,7 @@
 import { esc, inquiryUrl, SITE, yen } from './site'
 import type { EffectivePrice } from './pricing'
 import type { PublishedSpec } from './listing'
+import { replaceExplicitMoney } from './money'
 
 // ── 配信時に在庫ページへ差し込む部品（ヘッダー・フッター・価格欄・相談ボタン・売約の案内・音声）──
 
@@ -77,14 +78,16 @@ function specClass(spec: PublishedSpec): string {
 function adRows(spec: PublishedSpec, p: Extract<EffectivePrice, { kind: 'valid' }>): Array<[string, string]> {
   const a = p.adItems
   const [y, m] = a.firstRegistration.split('-')
-  const mileage = a.meterNote.trim() ? `${spec.mileage}（${a.meterNote.trim()}）` : spec.mileage
+  const mileage = a.meter.exchanged
+    ? `${spec.mileage}（メーター交換車。交換前 ${a.meter.before.trim()}・交換後 ${a.meter.after.trim()}）`
+    : spec.mileage
   return [
     ['車名・主な仕様区分', specClass(spec)],
     ['初度登録年月', `${y}年${Number(m)}月`],
     ['走行距離', mileage],
     ['車検（自動車検査証の有効期限）', spec.shaken],
     ['定期点検整備', a.inspection === 'with' ? '定期点検整備付き' : '定期点検整備なし'],
-    ['保証', a.warranty.has ? `保証付き（${a.warranty.detail.trim()}）` : '保証なし'],
+    ['保証', a.warranty.has ? `保証付き（保証期間 ${a.warranty.period.trim()}・保証走行距離 ${a.warranty.distance.trim()}）` : '保証なし'],
     ['修復歴', spec.hasRepairHistory ? 'あり' : 'なし'],
     ['リサイクル料金', a.recycle === 'deposited'
       ? '預託済み（リサイクル預託金相当額を支払総額に含みます）'
@@ -103,7 +106,8 @@ export function priceHtml(price: EffectivePrice, spec: PublishedSpec | undefined
       <span class="hx-price-ask sans">価格はお問い合わせください</span>
     </div>`
   }
-  const rows = adRows(spec, price).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')
+  // 必要表示事項の値（本文の仕様欄・社員の入力）に「¥」「円」付きの金額があれば、本文と同じく置き換える
+  const rows = adRows(spec, price).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(replaceExplicitMoney(v))}</dd></div>`).join('')
   return `<div class="price-blk hx-price">
       <span class="price-lbl sans">支払総額</span>
       <div class="hx-price-main">

@@ -45,7 +45,7 @@ export function hasMoney(text: string): boolean {
 const SPOKEN_MONEY = /(?:まん|マン|せん|セン|ひゃく|ヒャク|おく|オク)\s?(?:えん|エン)|(?:[0-9０-９]|[〇一二三四五六七八九十百千万億])\s?(?:えん|エン)|(?:いち|に|さん|よん|ご|ろく|なな|はち|きゅう|じゅう|ひゃく|びゃく|ぴゃく|せん|ぜん|イチ|ニ|サン|ヨン|ゴ|ロク|ナナ|ハチ|キュウ|ジュウ|ヒャク|ビャク|ピャク|セン|ゼン)(?:まん|マン|おく|オク)/
 export function narrationHasMoney(text: string): boolean {
   // 読みの区切り（空白・中黒・読点）を詰めてから見る（「ヨンヒャク マン」も金額）
-  const packed = text.replace(/[\s　・、,，]/g, '')
+  const packed = text.replace(/[\s　・･·‧、,，.．]/g, '')
   return hasMoney(text) || hasMoney(packed) || SPOKEN_MONEY.test(packed) || /[¥￥]/.test(text)
 }
 
@@ -54,7 +54,8 @@ export const SNS_PRICE_NOTE = '価格は在庫ページをご覧ください'
 // SNS の投稿文: 金額を外して案内に置き換える（同じ行に何度出ても案内は1回）
 export function stripMoneyForSns(text: string): string {
   let replaced = false
-  const out = text.replace(MONEY_RE, () => {
+  // 「¥」「円」付きだけを外す（投稿文は価格を渡さずに作るので、ここは念のため）
+  const out = text.replace(EXPLICIT_RE, () => {
     if (replaced) return ''
     replaced = true
     return SNS_PRICE_NOTE
@@ -62,18 +63,9 @@ export function stripMoneyForSns(text: string): string {
   return out.replace(/[（(]\s*[)）]/g, '').replace(/[ \t]{2,}/g, ' ')
 }
 
-// meta description 等: 金額を含む文（「。」区切り）を落とす
-export function dropMoneySentences(text: string): string {
-  const parts = text.split(/(?<=。)/)
-  return parts.filter((p) => !hasMoney(p)).join('').trim()
-}
-
-// 本文: 金額を「価格欄の金額」に置き換える（価格欄は配信時に Worker が作る）
+// 本文: 「¥」「円」付きの金額を「価格欄の金額」に置き換える（価格欄は配信時に Worker が作る）
 export const BODY_MONEY_NOTE = '価格欄の金額'
-export function replaceMoneyInBody(text: string): string {
-  return text.replace(MONEY_RE, BODY_MONEY_NOTE)
-}
-// 走行距離の欄の値: 「¥」「円」の付いた金額だけを外す（「3万5000」のような単位の無い走行距離は残す）
+// 円の無い「3万5000」のような書き方は判定しない（走行距離などを壊さないため）
 export function replaceExplicitMoney(text: string): string {
   return text.replace(EXPLICIT_RE, BODY_MONEY_NOTE)
 }

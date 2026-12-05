@@ -17,6 +17,7 @@ import { useAdminAudio } from '@/components/vehicle-detail/useAdminAudio'
 import { PricingSection } from '@/components/vehicle-detail/PricingSection'
 import { useStockActions } from '@/components/vehicle-detail/useStockActions'
 import { saveVehicleEdits } from '@/lib/vehicle-save'
+import { refreshLegacySns, type SnsTexts } from '@/lib/sns-text'
 import { LP_PUBLIC_BASE, LP_PUBLIC_LABEL } from '@/lib/utils'
 import {
   ChevronLeft, Eye, Globe, RotateCcw, BadgeCheck, Edit, Sparkles, Check, Trash2, Volume2,
@@ -436,6 +437,31 @@ function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string })
   const [ogpImageUrl, setOgpImageUrl] = useState(vehicle.ogpImageUrl ?? '')
 
   const [copied, setCopied] = useState('')
+  // 価格を渡さずに作った投稿文か。前の版の投稿文は、コピー・リール音声の時に価格なしで作り直してから使う
+  const [snsFresh, setSnsFresh] = useState(Boolean(content.snsPriceFree))
+  const [copyNotice, setCopyNotice] = useState('')
+  async function ensureFreshSns(): Promise<SnsTexts | null> {
+    if (snsFresh) return null
+    const t = await refreshLegacySns(vehicle)
+    setSnsFresh(true)
+    if (t) {
+      setCaption(t.caption)
+      setHashtags(t.hashtags)
+      setReelNarrationText(t.reelNarration)
+      setCopyNotice('前の版で作った投稿文だったので、価格なしで作り直しました。')
+    }
+    return t
+  }
+  async function copyCaption() {
+    let t: SnsTexts | null
+    try {
+      t = await ensureFreshSns()
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '投稿文を作り直せませんでした')
+      return
+    }
+    await copyText(`${t?.caption ?? caption}\n\n${t?.hashtags ?? hashtags}`, 'caption')
+  }
   const [savedCaption, setSavedCaption] = useState(false)
   const [mergingVideo, setMergingVideo] = useState(false)
   const [mergePhase, setMergePhase] = useState('')
@@ -490,13 +516,17 @@ function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string })
     setGeneratingReelAudio(true)
     setReelAudioError('')
     try {
-      // Save text first
-      await updateDoc(doc(db, VEHICLES, vehicleId), {
-        reelNarration: reelNarrationText,
-        updatedAt: serverTimestamp(),
-      })
+      // 前の版の原稿なら、価格なしで作り直したものを使う（作り直した原稿は保存済み）
+      const fresh = await ensureFreshSns()
+      const text = fresh?.reelNarration ?? reelNarrationText
+      if (!fresh) {
+        await updateDoc(doc(db, VEHICLES, vehicleId), {
+          reelNarration: text,
+          updatedAt: serverTimestamp(),
+        })
+      }
       // リール用の音声（公開ページには使わない）
-      const r = await synthesizeAudio(reelNarrationText, vehicle.slug, 'reel', vehicleId)
+      const r = await synthesizeAudio(text, vehicle.slug, 'reel', vehicleId)
       setReelAudioUrl(r.audioUrl)
       await updateDoc(doc(db, VEHICLES, vehicleId), { reelAudioUrl: r.audioUrl })
       if (reelAudioRef.current) reelAudioRef.current.load()
@@ -882,12 +912,13 @@ function SnsTab({ vehicle, vehicleId }: { vehicle: Vehicle; vehicleId: string })
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => copyText(`${caption}\n\n${hashtags}`, 'caption')}
+              onClick={() => void copyCaption()}
               className="border-white/20 text-white/50"
             >
               <Copy className="w-3.5 h-3.5" /> {copied === 'caption' ? 'コピー済み' : 'コピー'}
             </Button>
           </div>
+          {copyNotice && <p className="text-xs text-amber-300">{copyNotice}</p>}
         </div>
       </div>
 

@@ -11,11 +11,11 @@ export const PRICING_KEY = 'lp/pricing.json'
 export type AdItems = {
   firstRegistration: string                     // 初度登録年月 YYYY-MM（年式を流用しない）
   inspection: 'with' | 'without' | ''           // 定期点検整備の有無（空は未入力）
-  warranty: { has: boolean; detail: string }    // 保証の有無（有なら内容・期間又は距離）
+  warranty: { has: boolean; period: string; distance: string } // 保証の有無（有なら保証期間・保証走行距離）
   recycle: 'deposited' | 'not_deposited' | ''   // リサイクル料金の預託状況（空は未入力）
   color: string                                 // 塗色
   chassisLast3: string                          // 車台番号の下3桁以上
-  meterNote: string                             // 走行距離計の交換・疑義（交換前後の距離など。無ければ空）
+  meter: { exchanged: boolean; before: string; after: string } // 走行距離計の交換（ありなら交換前・交換後の距離）
 }
 
 export type PricingEntry = {
@@ -46,17 +46,19 @@ function parseAdItems(v: unknown): AdItems | string {
   const w = (a.warranty ?? {}) as Record<string, unknown>
   if (!isText(a.firstRegistration, 7) || (a.firstRegistration !== '' && !MONTH.test(a.firstRegistration))) return 'adItems.firstRegistration must be YYYY-MM'
   if (a.inspection !== 'with' && a.inspection !== 'without' && a.inspection !== '') return 'adItems.inspection'
-  if (typeof w.has !== 'boolean' || !isText(w.detail, 300)) return 'adItems.warranty'
+  const m = (a.meter ?? {}) as Record<string, unknown>
+  if (typeof w.has !== 'boolean' || !isText(w.period, 100) || !isText(w.distance, 100)) return 'adItems.warranty'
+  if (typeof m.exchanged !== 'boolean' || !isText(m.before, 100) || !isText(m.after, 100)) return 'adItems.meter'
   if (a.recycle !== 'deposited' && a.recycle !== 'not_deposited' && a.recycle !== '') return 'adItems.recycle'
-  if (!isText(a.color, 60) || !isText(a.chassisLast3, 20) || !isText(a.meterNote, 300)) return 'adItems.color/chassisLast3/meterNote'
+  if (!isText(a.color, 60) || !isText(a.chassisLast3, 20)) return 'adItems.color/chassisLast3'
   return {
     firstRegistration: a.firstRegistration,
     inspection: a.inspection as AdItems['inspection'],
-    warranty: { has: w.has, detail: w.detail },
+    warranty: { has: w.has, period: w.period, distance: w.distance },
     recycle: a.recycle as AdItems['recycle'],
     color: a.color,
     chassisLast3: a.chassisLast3,
-    meterNote: a.meterNote,
+    meter: { exchanged: m.exchanged, before: m.before, after: m.after },
   }
 }
 
@@ -145,22 +147,20 @@ export type EffectivePrice =
   | { kind: 'valid'; totalYen: number; bodyYen: number; feesYen: number; condition: string; adItems: AdItems }
   | { kind: 'ask' | 'none'; reason: string }
 
-// 保証「あり」の内容には、保証期間と保証走行距離の両方が要る（距離は数字＋km 等か「距離無制限」と続けて書いたものだけ）。「半年」も期間
-const WARRANTY_PERIOD = /[0-9０-９一二三四五六七八九十百千]\s?(?:年|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|日|週間)|半年/
-const WARRANTY_DISTANCE = /[0-9０-９一二三四五六七八九十百千]\s?(?:km|ｋｍ|Km|KM|キロ|マイル)|距離(?:無制限|制限なし)/
-// 走行距離に「メーター交換」「不明」などがあるのに、交換前後の距離（meterNote）が空なら、必要表示事項が欠ける
+// 保証「あり」は保証期間と保証走行距離を、メーター交換ありは交換前と交換後の距離を、それぞれ別の欄に入れる
+// （書き方の判定はしない。欄が空なら価格を出さない）。走行距離の文に「交換」「不明」などがあるのに
+// 「メーター交換」を選んでいない時も出さない（安全な側に倒す）
 export const METER_DOUBT = /交換|改ざん|不明|疑義|巻き戻|戻し|不動/
-// 交換前後の距離の書き方: 距離（数字＋km 等）が2つ以上か、「交換前不明」のように不明と書いてある
-const DISTANCE_G = /[0-9０-９][0-9０-９,，.．万]*\s?(?:km|ｋｍ|Km|KM|キロ|マイル)/g
-export const meterNoteComplete = (note: string) => (note.match(DISTANCE_G)?.length ?? 0) >= 2 || /不明/.test(note)
-export const warrantyComplete = (detail: string) => WARRANTY_PERIOD.test(detail) && WARRANTY_DISTANCE.test(detail)
+export const warrantyComplete = (w: AdItems['warranty']) => !w.has || (w.period.trim() !== '' && w.distance.trim() !== '')
+export const meterComplete = (m: AdItems['meter'], mileage: string) =>
+  m.exchanged ? m.before.trim() !== '' && m.after.trim() !== '' : !METER_DOUBT.test(mileage)
 // 主な仕様区分（エンジン・変速機・駆動方式のどれか）
 export const hasSpecClass = (spec: { engine?: string; transmission?: string; drive?: string }) =>
   [spec.engine, spec.transmission, spec.drive].some((v) => (v ?? '').trim() !== '')
 
 export function adItemsComplete(a: AdItems): boolean {
   return MONTH.test(a.firstRegistration) && (a.inspection === 'with' || a.inspection === 'without')
-    && (!a.warranty.has || warrantyComplete(a.warranty.detail))
+    && warrantyComplete(a.warranty)
     && (a.recycle === 'deposited' || a.recycle === 'not_deposited')
     && a.color.trim() !== '' && /^[A-Za-z0-9]{3,}$/.test(a.chassisLast3.trim())
 }
@@ -185,7 +185,7 @@ export function effectivePrice(entry: PricingEntry | undefined, row: ListingRow,
   if (!spec) return { kind: 'none', reason: 'no-published-spec' }
   // 車名・主な仕様区分・走行距離・車検（publishedSpec から出す必要表示事項）が空なら出さない
   if (!spec.name.trim() || !hasSpecClass(spec) || !spec.mileage.trim() || !spec.shaken.trim()) return { kind: 'none', reason: 'ad-items' }
-  if (METER_DOUBT.test(spec.mileage) && !meterNoteComplete(entry.adItems.meterNote)) return { kind: 'none', reason: 'ad-items' }
+  if (!meterComplete(entry.adItems.meter, spec.mileage)) return { kind: 'none', reason: 'ad-items' }
   if (entry.pricedSpec && (entry.pricedSpec.year !== spec.year || entry.pricedSpec.hasRepairHistory !== spec.hasRepairHistory)) {
     return { kind: 'none', reason: 'spec-changed' }
   }
