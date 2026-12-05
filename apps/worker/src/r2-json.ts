@@ -67,6 +67,8 @@ type CasOptions<T, R> = {
   mutate: (doc: T) => { doc: T; result: R; write?: boolean }
   // このスラッグが移行中・移行済みなら断る（一覧・価格・分類の更新で渡す）
   guardSlug?: string
+  // ファイルが無い時は作らずに断る（一覧は移行で置く。無いまま1台だけの一覧を作らない）
+  mustExist?: boolean
   sleep?: (ms: number) => Promise<void>
 }
 
@@ -84,6 +86,7 @@ export async function casUpdate<T, R>(bucket: R2Bucket, opts: CasOptions<T, R>):
       const moves = await readSlugMoves(bucket)
       if (moves[opts.guardSlug]) throw new ConflictError(MOVED_MESSAGE)
     }
+    if (!obj && opts.mustExist) throw new JsonUnreadableError(`${opts.key} がありません`)
     const { doc: next, result, write = true } = opts.mutate(doc)
     if (!write) return result
     const onlyIf = obj ? { etagMatches: obj.etag } : new Headers({ 'If-None-Match': '*' })

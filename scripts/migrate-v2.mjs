@@ -10,6 +10,8 @@
 // 控えのフォルダ: lp/index.json と lp/{slug}.html（④で R2 から写したもの）
 // 対応表（社長か担当が確かめたもの）: { "<slug>": { "vehicleId": "<vehiclesV2 の文書ID>", "sourceVehicleId": "<在庫管理の車両ID>", "firestoreDocId": "<vehicles の文書ID>" } }
 //   vehicleId を省くと firestoreDocId（無ければスラッグ）をそのまま使う。
+// 旧い音声（audio/{slug}.mp3）は既定では公開側に付けない。人が聞いて金額を読んでいないと確かめた車だけ
+//   --audio-ok <slug>,<slug>… で渡す（今の原稿に金額が無くても、音声が作り直されていないことがあるため）。
 
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -26,6 +28,7 @@ const apply = args.includes('--apply')
 const backup = opt('--backup')
 const mappingPath = opt('--mapping')
 const out = opt('--out') ?? join(process.cwd(), 'migrate-v2-out')
+const audioOk = new Set((opt('--audio-ok') ?? '').split(',').map((x) => x.trim()).filter(Boolean))
 if (!backup || !mappingPath) {
   console.error('使い方: --backup <控えのフォルダ> --mapping <対応表.json> [--out <出力先>] [--apply]')
   process.exit(2)
@@ -81,15 +84,15 @@ for (const e of oldIndex) {
   const spec = specFromHtml(html.toString('utf8'))
   const doc = vehicles.get(m.firestoreDocId ?? slug)
   const narration = doc?.fields?.generatedContent?.mapValue?.fields?.narrationText?.stringValue ?? ''
-  // 旧い音声（audio/{slug}.mp3）は、原稿に金額が無いと確かめられた車だけ公開側に付ける
-  const audioKey = narration && !narrationHasMoney(narration) && doc?.fields?.audioUrl?.stringValue ? `audio/${slug}.mp3` : undefined
+  // 旧い音声は、人が聞いて確かめた車（--audio-ok）で、しかも今の原稿にも金額が無い車だけ公開側に付ける
+  const audioKey = audioOk.has(slug) && !(narration && narrationHasMoney(narration)) ? `audio/${slug}.mp3` : undefined
   rows.push({
     slug, vehicleId, status: e.status, listingVersion: 1, htmlKey,
     name: String(e.name ?? ''), nameJa: String(e.nameJa ?? ''), year: Number(e.year) || 0, heroUrl: String(e.heroUrl ?? ''),
     ...(audioKey ? { audioKey } : {}), ...(spec ? { publishedSpec: spec } : {}),
   })
   files.push({ key: htmlKey, body: html, sha: sha(html) })
-  report.push(`| ${slug} | ${e.status} | ${vehicleId} | ${sha(html).slice(0, 16)}… | ${spec ? 'OK' : '読めない（再公開まで価格なし）'} | ${audioKey ? '付ける' : 'なし'} |`)
+  report.push(`| ${slug} | ${e.status} | ${vehicleId} | ${sha(html).slice(0, 16)}… | ${spec ? 'OK' : '読めない（再公開まで価格なし）'} | ${audioKey ? '付ける（聞いて確認済み）' : 'なし（人が聞いて確かめたら --audio-ok で付ける）'} |`)
 }
 
 const ids = rows.map((r) => r.vehicleId)

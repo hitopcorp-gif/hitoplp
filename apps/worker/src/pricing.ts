@@ -206,11 +206,12 @@ export function priceStopNotice(entry: PricingEntry | undefined, row: ListingRow
 }
 
 // 完全な削除（社長だけ）で、その車の価格を外す
-export async function removePricing(bucket: R2Bucket, slug: string): Promise<void> {
+export async function removePricing(bucket: R2Bucket, slug: string, vehicleId: string): Promise<void> {
   await casUpdate(bucket, {
     key: PRICING_KEY, parse: parsePricing, empty: emptyPricing,
     mutate: (doc) => {
-      if (!doc.bySlug[slug]) return { doc, result: undefined, write: false }
+      // 別の車の価格は消さない
+      if (!doc.bySlug[slug] || doc.bySlug[slug].vehicleId !== vehicleId) return { doc, result: undefined, write: false }
       const bySlug = { ...doc.bySlug }
       delete bySlug[slug]
       return { doc: { ...doc, bySlug }, result: undefined }

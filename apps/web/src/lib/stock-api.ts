@@ -160,8 +160,8 @@ export async function isOwner(): Promise<boolean> {
   return res.ok
 }
 
-export async function purgeVehicle(slug: string): Promise<void> {
-  const res = await apiFetch(`/api/admin/vehicle/${encodeURIComponent(slug)}`, { method: 'DELETE' })
+export async function purgeVehicle(slug: string, vehicleId: string): Promise<void> {
+  const res = await apiFetch(`/api/admin/vehicle/${encodeURIComponent(slug)}?vehicleId=${encodeURIComponent(vehicleId)}`, { method: 'DELETE' })
   if (!res.ok) await fail(res, '完全な削除に失敗')
 }
 

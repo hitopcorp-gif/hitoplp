@@ -111,6 +111,7 @@ export function VehicleDetailPage() {
         }))
       }
 
+      // updates は値のあるフィールドだけを集めた形で、Firestore の UpdateData の深い型に合わせきれないため any で渡す
       await updateDoc(doc(db, VEHICLES, id), updates as any)
 
       // ローカル vehicle state も同期（公開時に最新値が使われるように）

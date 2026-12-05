@@ -35,18 +35,21 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
   const [notice, setNotice] = useState('')
   const [listingVersion, setListingVersion] = useState<number | null>(null)
   const slug = vehicle?.slug
+  const vehicleId = vehicle?.id
 
   const reloadListing = useCallback(async () => {
     if (!slug) return
     try {
       const s = await getListingState(slug)
-      setListingVersion(s.listingVersion)
+      // 同じURLの行が別の車のもの（この車は一度も公開していない）なら、この車の版は 0 として扱う
+      // （片付けは Firestore だけで済み、公開しようとすれば Worker が「別の車が使っています」で断る）
+      setListingVersion(s.vehicleId && s.vehicleId !== vehicleId ? 0 : s.listingVersion)
       setNotice(s.notice ?? '')
     } catch (e) {
       setListingVersion(null)
       setPublishError(message(e, '公開状態を読めませんでした。画面を読み直してください。'))
     }
-  }, [slug])
+  }, [slug, vehicleId])
 
   useEffect(() => { void reloadListing() }, [reloadListing])
 

@@ -36,7 +36,7 @@ export function ArchivedVehicles({ vehicles }: { vehicles: Vehicle[] }) {
     setBusy(v.id)
     setError('')
     try {
-      await purgeVehicle(v.slug)
+      await purgeVehicle(v.slug, v.id)
       await deleteDoc(doc(db, VEHICLES, v.id))
     } catch (e) {
       setError(e instanceof Error ? e.message : '完全な削除に失敗しました')

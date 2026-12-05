@@ -230,6 +230,9 @@ adminRoutes.delete('/api/admin/vehicle/:slug', requireWritesOn, requireOwner, as
   const bucket = c.env.IMAGES
   try {
     const row = await removeArchivedRow(bucket, slug)
+    // 一度も公開していない車（行が無い）は、管理画面が渡した車両IDの分だけを消す
+    const vehicleId = row?.vehicleId ?? c.req.query('vehicleId') ?? ''
+    if (!vehicleId) return c.json({ error: 'vehicleId required' }, 400)
     const removePrefix = async (prefix: string) => {
       let cursor: string | undefined
       do {
@@ -238,12 +241,12 @@ adminRoutes.delete('/api/admin/vehicle/:slug', requireWritesOn, requireOwner, as
         cursor = page.truncated ? page.cursor : undefined
       } while (cursor)
     }
-    await removePricing(bucket, slug)
-    await removeCategories(bucket, slug)
+    await removePricing(bucket, slug, vehicleId)
+    await removeCategories(bucket, slug, vehicleId)
     await removePrefix(`lp/${slug}/`)
     await removePrefix(`audio/${slug}/`)
     await bucket.delete([`lp/${slug}.html`, `audio/${slug}.mp3`, `audio/${slug}-reel.mp3`])
-    return c.json({ ok: true, vehicleId: row?.vehicleId ?? null })
+    return c.json({ ok: true, vehicleId })
   } catch (e) {
     return failure(c, e)
   }

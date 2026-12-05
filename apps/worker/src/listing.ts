@@ -191,6 +191,7 @@ export async function updateListing(
     parse: parseListing,
     empty: emptyListing,
     guardSlug: ch.slug,
+    mustExist: true,
     sleep,
     mutate: (doc) => applyListingChange(doc, ch, nowIso),
   })

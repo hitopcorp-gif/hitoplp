@@ -85,11 +85,13 @@ export async function writeCategories(bucket: R2Bucket, w: Write, sleep?: (ms: n
 }
 
 // 完全な削除（社長だけ）で、その車の分類を外す
-export async function removeCategories(bucket: R2Bucket, slug: string): Promise<void> {
+export async function removeCategories(bucket: R2Bucket, slug: string, vehicleId: string): Promise<void> {
   await casUpdate(bucket, {
     key: CATEGORIES_KEY, parse: parseCategories, empty: emptyCategories,
     mutate: (doc) => {
       if (!doc.bySlug[slug] && !doc.owners?.[slug]) return { doc, result: undefined, write: false }
+      // 持ち主が分かっていて別の車なら消さない
+      if (doc.owners?.[slug] && doc.owners[slug] !== vehicleId) return { doc, result: undefined, write: false }
       const bySlug = { ...doc.bySlug }
       const owners = { ...(doc.owners ?? {}) }
       delete bySlug[slug]
