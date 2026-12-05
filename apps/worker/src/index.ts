@@ -25,6 +25,7 @@ type Env = {
   ALLOWED_ORIGIN: string
   FIREBASE_PROJECT_ID: string // wrangler.toml [vars]
   ALLOWED_UIDS: string        // wrangler.toml [vars]（管理画面に入れる Firebase UID をカンマ区切り）
+  ADMIN_WRITES?: string       // wrangler.toml [vars]。"off" の時だけ書き込みの道を止める（切替の間の停止スイッチ）
   IMAGES: R2Bucket
 }
 
@@ -35,6 +36,17 @@ app.use('*', async (c, next) => {
 })
 
 app.get('/health', (c) => c.json({ ok: true }))
+
+// 切替の間の停止スイッチ（設計書 v6.30 §6-2 ①）。ADMIN_WRITES=off の時は、書き込み・生成の道を認証より前に
+// 503 で断る（R2 に何も書かない）。配信と読み取りは今のまま
+const WRITE_PATHS = /^\/api\/(?:upload\/|lp-index$|tts$|fal\/|admin\/lp\/create$)/
+app.use('*', async (c, next) => {
+  const writes = c.req.method === 'PUT' || c.req.method === 'POST' || c.req.method === 'DELETE'
+  if (writes && (c.env.ADMIN_WRITES ?? '').trim().toLowerCase() === 'off' && WRITE_PATHS.test(c.req.path)) {
+    return c.json({ error: 'ただいま更新を止めています。少し時間をおいてから、もう一度お試しください。' }, 503)
+  }
+  return next()
+})
 
 // LPの公開アドレス。hi-top.net/stock/ の取り次ぎ（FIWサーバーのPHP）が中身をこの Worker から取って見せる。
 // 保存済みHTMLの workers.dev の住所（canonical・共有リンク・一覧へ戻る）は配信時にこちらへ書き換える。

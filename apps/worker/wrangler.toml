@@ -12,6 +12,8 @@ ALLOWED_ORIGIN = "*"
 # 社員アカウントを足す時は UID をカンマ区切りで追加する（UID は秘密ではない。署名つきトークンが無いと名乗れない）。
 FIREBASE_PROJECT_ID = "hitoplp"
 ALLOWED_UIDS = "ySGRzlAU83MIwImFVNG58Uwy4Ty2"
+# 書き込みの道の停止スイッチ（on＝今のまま。切替の間だけ off にして出し直す）
+ADMIN_WRITES = "on"
 
 [[r2_buckets]]
 binding = "IMAGES"
