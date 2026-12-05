@@ -1,6 +1,7 @@
 // ── PUT /api/upload で書いてよいキー・中身の種類・大きさ ──
 // 管理画面（apps/web）と /lp-publish スキルが実際に使っているものだけを許す。
-// 一覧 lp/index.json はここでは書かせない（POST /api/lp-index が読み直してから書く）。
+// 一覧・価格・分類（lp/v2/index.json・lp/pricing.json・lp/categories.json）はここでは書かせない
+// （それぞれ専用の窓口が版を照合してから書く）。
 
 // 車名から作るので長いものや "-" で始まるものもある（実例: 83文字、"-se-4wd-…"）
 const SLUG = '[a-z0-9-]{1,200}'
@@ -11,7 +12,7 @@ export type UploadRule = {
   contentTypes: string[]
   maxBytes: number
   storeAs?: string      // 保存する content-type を固定する時
-  allowEmpty?: boolean  // LP の削除は空の HTML で上書きしている
+  allowEmpty?: boolean
 }
 
 const RULES: Array<{ pattern: RegExp; rule: UploadRule }> = [
@@ -36,10 +37,11 @@ const RULES: Array<{ pattern: RegExp; rule: UploadRule }> = [
     pattern: new RegExp(`^sns/reel/${SLUG}\\.mp4$`),
     rule: { contentTypes: ['video/mp4'], maxBytes: 95 * MB },
   },
-  // LP 本文（VehicleDetailPage の公開・売約・削除）
+  // LP 本文（公開・売約・再公開）。毎回新しい名前 lp/{slug}/{送る版+1}-{乱数}.html に書く。
+  // 旧い名前 lp/{slug}.html へは誰も書けない（旧管理画面の公開・売約は書く前に 400 で断られる）
   {
-    pattern: new RegExp(`^lp/${SLUG}\\.html$`),
-    rule: { contentTypes: ['text/html'], maxBytes: 5 * MB, storeAs: 'text/html; charset=utf-8', allowEmpty: true },
+    pattern: new RegExp(`^lp/${SLUG}/\\d{1,9}-[a-z0-9]{4,32}\\.html$`),
+    rule: { contentTypes: ['text/html'], maxBytes: 5 * MB, storeAs: 'text/html; charset=utf-8' },
   },
 ]
 
@@ -86,8 +88,9 @@ export function storedContentType(rule: UploadRule, declared: string, bytes: Uin
   return null
 }
 
-// GET /api/image で返してよいか。保存済み LP の生 HTML（lp/*.html）は出さない。
-// 一覧 lp/index.json は在庫ページが読むので残す。
+// GET /api/image で返してよいか。保存済み LP の生 HTML・一覧・価格・分類（lp/ 配下）は出さない。
+// 外向きの lp/index.json は道の名前だけ残し、中身は v2 から絞って作る（routes-public.ts）。
+// 音声（audio/）は、公開中・売約の行が今指している音声だけを routes-public.ts が返す。
 export function isPublicObjectKey(key: string): boolean {
   if (key.startsWith('lp/')) return key === 'lp/index.json'
   return true

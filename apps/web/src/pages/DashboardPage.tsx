@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore'
 import { signOut } from 'firebase/auth'
+import { VEHICLES } from '@/lib/collections'
 import { db, auth } from '@/lib/firebase'
 import { Button } from '@/components/ui/button'
 import { Plus, LogOut, ExternalLink, BadgeCheck } from 'lucide-react'
@@ -8,15 +9,24 @@ import { useNavigate } from 'react-router-dom'
 import type { Vehicle } from '@/types'
 import { LP_PUBLIC_BASE } from '@/lib/utils'
 import { motion } from 'framer-motion'
+import { ArchivedVehicles } from '@/components/ArchivedVehicles'
 
 export function DashboardPage() {
-  const [vehicles, setVehicles] = useState<Vehicle[]>([])
+  const [all, setVehicles] = useState<Vehicle[]>([])
+  const [loadError, setLoadError] = useState('')
+  // 削除（片付け）した車は通常の一覧から隠す
+  const vehicles = all.filter((v) => !v.archivedAt)
+  const archived = all.filter((v) => v.archivedAt)
   const navigate = useNavigate()
 
   useEffect(() => {
-    const q = query(collection(db, 'vehicles'), orderBy('createdAt', 'desc'))
+    const q = query(collection(db, VEHICLES), orderBy('createdAt', 'desc'))
     const unsub = onSnapshot(q, (snap) => {
       setVehicles(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Vehicle)))
+      setLoadError('')
+    }, (e) => {
+      // 許可済みの担当者でないアカウントは読めない（Firestore のルール）
+      setLoadError(`車両データを読めませんでした（${e.code}）。許可済みのアカウントでログインしてください。`)
     })
     return unsub
   }, [])
@@ -78,6 +88,8 @@ export function DashboardPage() {
           </Button>
         </div>
 
+        {loadError && <p className="mb-6 text-xs text-red-400 border border-red-900/40 bg-red-900/10 px-3 py-2">{loadError}</p>}
+
         {/* Vehicle Grid */}
         {vehicles.length === 0 ? (
           <div className="border border-white/10 p-16 text-center">
@@ -98,6 +110,7 @@ export function DashboardPage() {
             ))}
           </div>
         )}
+        <ArchivedVehicles vehicles={archived} />
       </main>
     </div>
   )

@@ -5,6 +5,7 @@ import { Progress } from '@/components/ui/progress'
 import type { CarBasicInfo, CarPhoto, ColorTemplate, Situation } from '@/types'
 import { SITUATION_CONFIG } from '@/types'
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { VEHICLES } from '@/lib/collections'
 import { db } from '@/lib/firebase'
 import { generateContent } from '@/lib/ai'
 import { Sparkles, CheckCircle, AlertCircle } from 'lucide-react'
@@ -65,7 +66,7 @@ export function Step4Generate({ basicInfo, situation, colorTemplate, photos, onS
 
       await tick(2, 65)
 
-      await updateDoc(doc(db, 'vehicles', id), {
+      await updateDoc(doc(db, VEHICLES, id), {
         generatedContent: content,
         updatedAt: serverTimestamp(),
       })

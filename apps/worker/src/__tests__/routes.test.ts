@@ -22,7 +22,7 @@ function makeEnv(bucket: FakeR2Bucket, overrides: Record<string, string> = {}) {
 }
 
 const WRITE_ENDPOINTS: Array<[string, string, RequestInit]> = [
-  ['PUT', '/api/upload/lp/some-car.html', { body: '<html>x</html>', headers: { 'content-type': 'text/html' } }],
+  ['PUT', '/api/upload/lp/some-car/1-abcd1234.html', { body: '<html>x</html>', headers: { 'content-type': 'text/html' } }],
   ['POST', '/api/scrape', { body: JSON.stringify({ url: 'https://example.com/' }), headers: { 'content-type': 'application/json' } }],
   ['POST', '/api/tts', { body: JSON.stringify({ text: 'x', slug: 'some-car' }), headers: { 'content-type': 'application/json' } }],
   ['POST', '/api/generate', { body: JSON.stringify({ prompt: 'x' }), headers: { 'content-type': 'application/json' } }],
@@ -87,7 +87,7 @@ describe('書き込み・課金系の窓口は認証なしでは通らない', (
 
   it('許可一覧が空なら Firebase トークンは通さない（503）', async () => {
     const token = await signer.sign(validClaims(nowSec()))
-    const res = await app.request('/api/upload/lp/some-car.html', {
+    const res = await app.request('/api/upload/lp/some-car/1-abcd1234.html', {
       method: 'PUT', body: '<html></html>', headers: { 'content-type': 'text/html', Authorization: `Bearer ${token}` },
     }, makeEnv(bucket, { ALLOWED_UIDS: '' }))
     expect(res.status).toBe(503)
@@ -95,20 +95,27 @@ describe('書き込み・課金系の窓口は認証なしでは通らない', (
   })
 
   it('管理キーが未設定の Worker では管理キーを送っても通らない', async () => {
-    const res = await app.request('/api/upload/lp/some-car.html', {
+    const res = await app.request('/api/upload/lp/some-car/1-abcd1234.html', {
       method: 'PUT', body: '<html></html>', headers: { 'content-type': 'text/html', 'X-Admin-API-Key': '' },
     }, makeEnv(bucket, { ADMIN_API_KEY: '' }))
     expect(res.status).toBe(401)
   })
 
-  it('許可された UID のトークンなら LP をアップロードできる', async () => {
+  it('許可された UID のトークンなら LP の本文を新しい名前（版つき）にアップロードできる', async () => {
     const token = await signer.sign(validClaims(nowSec()))
-    const res = await app.request('/api/upload/lp/some-car.html', {
+    const res = await app.request('/api/upload/lp/some-car/1-abcd1234.html', {
       method: 'PUT', body: '<html>ok</html>', headers: { 'content-type': 'text/html', Authorization: `Bearer ${token}` },
     }, makeEnv(bucket))
     expect(res.status).toBe(200)
-    expect(await bucket.objects.get('lp/some-car.html')?.text()).toBe('<html>ok</html>')
-    expect(bucket.objects.get('lp/some-car.html')?.contentType).toBe('text/html; charset=utf-8')
+    expect(await bucket.objects.get('lp/some-car/1-abcd1234.html')?.text()).toBe('<html>ok</html>')
+    expect(bucket.objects.get('lp/some-car/1-abcd1234.html')?.contentType).toBe('text/html; charset=utf-8')
+    // 旧い名前・空の本文は書けない
+    for (const [key, body] of [['lp/some-car.html', '<html>x</html>'], ['lp/some-car/2-abcd1234.html', '']]) {
+      const r = await app.request(`/api/upload/${key}`, {
+        method: 'PUT', body, headers: { 'content-type': 'text/html', Authorization: `Bearer ${token}` },
+      }, makeEnv(bucket))
+      expect(r.status).toBe(400)
+    }
   })
 
   it('管理キーなら /lp-publish の写真キーへ書ける', async () => {
@@ -166,95 +173,50 @@ describe('書き込み・課金系の窓口は認証なしでは通らない', (
 })
 
 describe('GET /api/image', () => {
-  it('保存済み LP の生 HTML は返さず、一覧 JSON と画像は返す', async () => {
+  it('保存済み LP の生 HTML・旧一覧の生ファイルは返さず、画像は返す', async () => {
     const bucket = new FakeR2Bucket()
     await bucket.put('lp/some-car.html', '<html>secret draft</html>', { httpMetadata: { contentType: 'text/html' } })
-    await bucket.put('lp/index.json', '[]', { httpMetadata: { contentType: 'application/json' } })
     await bucket.put('v-1761868800000-abc123.webp', new Uint8Array([1]), { httpMetadata: { contentType: 'image/webp' } })
     const env = makeEnv(bucket)
     expect((await app.request('/api/image/lp/some-car.html', {}, env)).status).toBe(404)
-    expect((await app.request('/api/image/lp/index.json', {}, env)).status).toBe(200)
     const img = await app.request('/api/image/v-1761868800000-abc123.webp', {}, env)
     expect(img.status).toBe(200)
     expect(img.headers.get('x-content-type-options')).toBe('nosniff')
-    // LP そのものの配信（/:slug）は今まで通り
-    expect((await app.request('/some-car', {}, env)).status).toBe(200)
   })
 })
 
-describe('LP配信（/:slug）と一覧（/）', () => {
-  const W = 'https://hitoplp-api.hitopcorp.workers.dev'
-  const lpHtml = (slug: string) =>
-    `<html><head><link rel="canonical" href="${W}/${slug}"></head><body><img src="${W}/api/image/v-1.webp"><a href="${W}/">一覧へ</a></body></html>`
-  const entry = (slug: string, extra: Record<string, unknown> = {}) =>
-    ({ slug, name: 'Car', nameJa: '', year: 2020, price: '100万円', heroUrl: '', status: 'published', ...extra })
-
-  async function setup(index: unknown[], slugs: string[]) {
+describe('旧 Worker と同じ形の書き込み（V2n: §6-2 ⑤の後）', () => {
+  it('lp/{slug}.html と lp/index.json が書き換わっても、公開ページ・一覧は変わらない', async () => {
     const bucket = new FakeR2Bucket()
-    for (const s of slugs) await bucket.put(`lp/${s}.html`, lpHtml(s), { httpMetadata: { contentType: 'text/html' } })
-    await bucket.put('lp/index.json', JSON.stringify(index), { httpMetadata: { contentType: 'application/json' } })
-    return makeEnv(bucket)
-  }
-
-  it('一覧に載った車は住所を hi-top.net/stock/ に書き換え、画像の住所はそのまま', async () => {
-    const env = await setup([entry('listed-car')], ['listed-car'])
-    const res = await app.request('/listed-car', {}, env)
-    expect(res.status).toBe(200)
-    expect(res.headers.get('x-robots-tag')).toBeNull()
-    const html = await res.text()
-    expect(html).toContain('href="https://hi-top.net/stock/listed-car"')
-    expect(html).toContain('href="https://hi-top.net/stock/"')
-    expect(html).toContain(`src="${W}/api/image/v-1.webp"`)
+    const W = 'https://hitoplp-api.hitopcorp.workers.dev'
+    const html = `<html><head><title>Car | HI-TOP JOURNAL</title><link rel="canonical" href="${W}/listed-car"></head><body>本物</body></html>`
+    await bucket.put('lp/listed-car/1-abcd1234.html', html)
+    await bucket.put('lp/v2/index.json', JSON.stringify({ version: 1, rows: [{
+      slug: 'listed-car', vehicleId: 'v1', status: 'published', listingVersion: 1, htmlKey: 'lp/listed-car/1-abcd1234.html',
+      name: 'Car', nameJa: '', year: 2020, heroUrl: '',
+    }] }))
+    const env = makeEnv(bucket)
+    const before = await (await app.request('/listed-car', {}, env)).text()
+    const list = await (await app.request('/', {}, env)).text()
+    await bucket.put('lp/listed-car.html', '<html>旧 Worker が書いた古い画面</html>')
+    await bucket.put('lp/index.json', JSON.stringify([{ slug: 'evil', name: 'x', status: 'published' }]))
+    expect(await (await app.request('/listed-car', {}, env)).text()).toBe(before)
+    expect(before).toContain('本物')
+    expect(await (await app.request('/', {}, env)).text()).toBe(list)
+    expect((await app.request('/evil', {}, env)).status).toBe(404)
   })
 
-  it('下書き（一覧に無い車）は住所を書き換えず、検索にも載せない', async () => {
-    const env = await setup([entry('listed-car')], ['listed-car', 'draft-car'])
-    const res = await app.request('/draft-car', {}, env)
-    expect(res.status).toBe(200)
-    expect(res.headers.get('x-robots-tag')).toBe('noindex')
-    const html = await res.text()
-    expect(html).toContain(`href="${W}/draft-car"`)
-    expect(html).not.toContain('hi-top.net/stock')
-  })
-
-  it('一覧が無い・壊れて読めない時は、下書き扱い（noindex）にせず 503 を返す', async () => {
-    const missing = new FakeR2Bucket()
-    await missing.put('lp/listed-car.html', lpHtml('listed-car'), { httpMetadata: { contentType: 'text/html' } })
-    const res1 = await app.request('/listed-car', {}, makeEnv(missing))
-    expect(res1.status).toBe(503)
-    expect(res1.headers.get('retry-after')).toBe('120')
-
-    for (const broken of ['{not json', '{"slug":"listed-car"}']) {
-      const bucket = new FakeR2Bucket()
-      await bucket.put('lp/listed-car.html', lpHtml('listed-car'), { httpMetadata: { contentType: 'text/html' } })
-      await bucket.put('lp/index.json', broken, { httpMetadata: { contentType: 'application/json' } })
-      const res = await app.request('/listed-car', {}, makeEnv(bucket))
-      expect(res.status).toBe(503)
-      expect(res.headers.get('x-robots-tag')).toBeNull()
-    }
-
-    const throwing = new FakeR2Bucket()
-    await throwing.put('lp/listed-car.html', lpHtml('listed-car'), { httpMetadata: { contentType: 'text/html' } })
-    const realGet = throwing.get.bind(throwing)
-    throwing.get = async (key: string) => {
-      if (key === 'lp/index.json') throw new Error('R2 read failed')
-      return realGet(key)
-    }
-    expect((await app.request('/listed-car', {}, makeEnv(throwing))).status).toBe(503)
-  })
-
-  it('一覧の車名・価格・画像の住所はHTMLとして解釈されない', async () => {
-    const env = await setup([
-      entry('ok-car', { name: '<img src=x onerror=alert(1)>', nameJa: '"><script>x</script>', price: '1&2', heroUrl: 'javascript:alert(1)' }),
-      entry('bad"slug'),
-    ], [])
-    const html = await (await app.request('/', {}, env)).text()
+  it('一覧の車名・画像の住所は HTML として解釈されない', async () => {
+    const bucket = new FakeR2Bucket()
+    await bucket.put('lp/v2/index.json', JSON.stringify({ version: 1, rows: [{
+      slug: 'ok-car', vehicleId: 'v1', status: 'published', listingVersion: 1, htmlKey: 'lp/ok-car/1-abcd1234.html',
+      name: '<img src=x onerror=alert(1)>', nameJa: '"><script>x</script>', year: 2020, heroUrl: 'javascript:alert(1)',
+    }] }))
+    const html = await (await app.request('/', {}, makeEnv(bucket))).text()
     expect(html).not.toContain('<img src=x')
     expect(html).not.toContain('<script>x')
     expect(html).not.toContain('javascript:')
-    expect(html).not.toContain('bad"slug')
     expect(html).toContain('&#60;img src=x onerror=alert(1)&#62;')
-    expect(html).toContain('1&#38;2')
-    expect(html).toContain('href="/ok-car"')
+    expect(html).toContain('href="https://hi-top.net/stock/ok-car"')
   })
 })

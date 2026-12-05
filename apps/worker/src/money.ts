@@ -1,0 +1,54 @@
+// ── 金額の表記を見つける・外す ──
+// 音声の原稿・SNS の投稿文・配信する本文から、「¥」「円」「万円」付きの金額を扱う。
+
+// ¥1,234,000 / ￥1,234,000 / 499.9万円 / 1,298,000円 / 42万円 / 1億2000万円 / 百万円 など
+const DIGITS = '[0-9０-９][0-9０-９,，.．]*'
+const KANJI_NUM = '[〇一二三四五六七八九十百千万億]+'
+const N = `(?:${DIGITS}|${KANJI_NUM})`
+export const MONEY_RE = new RegExp(
+  [
+    `[¥￥]\\s?${DIGITS}`,
+    `${N}\\s?億\\s?(?:${N}\\s?万\\s?)?(?:${N})?\\s?円`,
+    `${N}\\s?万\\s?(?:${N})?\\s?円`,
+    `${N}\\s?円`,
+  ].join('|'),
+  'g',
+)
+
+export function hasMoney(text: string): boolean {
+  MONEY_RE.lastIndex = 0
+  const found = MONEY_RE.test(text)
+  MONEY_RE.lastIndex = 0
+  return found
+}
+
+// 読み上げ原稿の金額の確かめ。数字をカタカナで書く原稿もあるので、読みの「〜えん」「〜まんえん」も見る
+const SPOKEN_MONEY = /(?:まん|マン|せん|セン|ひゃく|ヒャク|おく|オク)\s?(?:えん|エン)|(?:[0-9０-９]|[〇一二三四五六七八九十百千万億])\s?(?:えん|エン)/
+export function narrationHasMoney(text: string): boolean {
+  return hasMoney(text) || SPOKEN_MONEY.test(text) || /[¥￥]/.test(text)
+}
+
+export const SNS_PRICE_NOTE = '価格は在庫ページをご覧ください'
+
+// SNS の投稿文: 金額を外して案内に置き換える（同じ行に何度出ても案内は1回）
+export function stripMoneyForSns(text: string): string {
+  let replaced = false
+  const out = text.replace(MONEY_RE, () => {
+    if (replaced) return ''
+    replaced = true
+    return SNS_PRICE_NOTE
+  })
+  return out.replace(/[（(]\s*[)）]/g, '').replace(/[ \t]{2,}/g, ' ')
+}
+
+// meta description 等: 金額を含む文（「。」区切り）を落とす
+export function dropMoneySentences(text: string): string {
+  const parts = text.split(/(?<=。)/)
+  return parts.filter((p) => !hasMoney(p)).join('').trim()
+}
+
+// 本文: 金額を「価格欄の金額」に置き換える（価格欄は配信時に Worker が作る）
+export const BODY_MONEY_NOTE = '価格欄の金額'
+export function replaceMoneyInBody(text: string): string {
+  return text.replace(MONEY_RE, BODY_MONEY_NOTE)
+}

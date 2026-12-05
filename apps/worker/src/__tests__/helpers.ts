@@ -6,6 +6,8 @@ export class FakeR2Object {
     private readonly data: Uint8Array,
     readonly etag: string,
     readonly contentType: string | undefined,
+    readonly uploaded: Date = new Date(0),
+    readonly customMetadata: Record<string, string> = {},
   ) {}
 
   get body(): ReadableStream {
@@ -25,7 +27,11 @@ export class FakeR2Object {
   }
 }
 
-type PutOptions = { httpMetadata?: { contentType?: string }; onlyIf?: { etagMatches?: string } | Headers }
+type PutOptions = {
+  httpMetadata?: { contentType?: string }
+  onlyIf?: { etagMatches?: string } | Headers
+  customMetadata?: Record<string, string>
+}
 
 function preconditionHolds(current: FakeR2Object | undefined, onlyIf: PutOptions['onlyIf']): boolean {
   if (!onlyIf) return true
@@ -43,6 +49,9 @@ export class FakeR2Bucket {
   beforePut: ((key: string) => Promise<void>) | null = null
   // 試験で R2 の回数制限（429）を起こす回数
   failNextPuts = 0
+  // 書いた時刻（uploaded）に使う時計
+  clock: () => number = () => 0
+  readonly writes: string[] = []
 
   async get(key: string): Promise<FakeR2Object | null> {
     return this.objects.get(key) ?? null
@@ -60,9 +69,30 @@ export class FakeR2Bucket {
     }
     if (!preconditionHolds(this.objects.get(key), opts.onlyIf)) return null
     const data = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value)
-    const obj = new FakeR2Object(key, data, `etag-${++this.seq}`, opts.httpMetadata?.contentType)
+    const obj = new FakeR2Object(key, data, `etag-${++this.seq}`, opts.httpMetadata?.contentType, new Date(this.clock()), opts.customMetadata ?? {})
     this.objects.set(key, obj)
+    this.writes.push(key)
     return obj
+  }
+
+  async head(key: string): Promise<FakeR2Object | null> {
+    return this.objects.get(key) ?? null
+  }
+
+  async delete(keys: string | string[]): Promise<void> {
+    for (const k of Array.isArray(keys) ? keys : [keys]) this.objects.delete(k)
+  }
+
+  async list(opts: { prefix?: string } = {}): Promise<{ objects: FakeR2Object[]; truncated: boolean; cursor?: string }> {
+    const objects = [...this.objects.values()].filter((o) => o.key.startsWith(opts.prefix ?? ''))
+    return { objects, truncated: false }
+  }
+
+  // 中身の写し（「何も変わっていない」を比べる用）
+  snapshot(): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const [k, o] of this.objects) out[k] = `${o.etag}`
+    return out
   }
 
   asR2(): R2Bucket {

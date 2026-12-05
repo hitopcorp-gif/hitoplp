@@ -91,6 +91,9 @@ export interface Vehicle {
   generatedContent?: GeneratedContent
   detailPhotoUrls?: [string, string, string, string]
   audioUrl?: string
+  audioKey?: string // 公開ページの音声（Worker が金額の無い原稿だと確かめたもの）
+  archivedAt?: Date // 削除（片付け）した日時。通常の一覧から隠す
+  sourceVehicleId?: string // /lp-publish に渡した車両ID（再実行で同じ車両データを使う）
   // Phase 2 — SNS素材（LPとは独立）
   reelVideoUrl?: string
   reelAudioUrl?: string

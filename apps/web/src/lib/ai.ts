@@ -33,7 +33,7 @@ export async function generateContent({
 ミッション: ${basicInfo.transmission}
 駆動方式: ${basicInfo.drive}
 エンジン: ${basicInfo.engine}${basicInfo.maxPower ? `\n最高出力: ${basicInfo.maxPower}` : ''}${basicInfo.maxTorque ? `\n最大トルク: ${basicInfo.maxTorque}` : ''}
-価格: ${basicInfo.isAsk ? 'ASK' : basicInfo.price}
+（価格は在庫ページの価格欄にだけ出すので、本文・投稿文・ナレーションに金額を書かないこと）
 
 ━━ HI-TOPカスタム内容 ━━
 ${basicInfo.customContent}

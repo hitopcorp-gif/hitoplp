@@ -12,14 +12,18 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-')
-    .trim()
-    + '-' + Date.now().toString(36)
+// スラッグ（B7）: 両端のハイフンを除き、先頭は必ず英数字。英字以外の語が落ちた時（「レンジローバー SE 4WD」→「se-4wd」）は
+// 年式を前に付ける。末尾の符号は今どおり（同じ車名・年式の別の車が同じスラッグにならない）
+export function slugify(text: string, year?: number, suffix: string = Date.now().toString(36)): string {
+  const words = text.trim().split(/\s+/).filter(Boolean)
+  const kept = words
+    .map((w) => w.toLowerCase().replace(/[^a-z0-9-]/g, ''))
+    .filter((w) => w.replace(/-/g, '') !== '')
+  const droppedNonAscii = words.some((w) => /[^ -~]/.test(w))
+  let base = kept.join('-').replace(/-+/g, '-').replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')
+  if (year && (droppedNonAscii || base === '')) base = base ? `${year}-${base}` : String(year)
+  if (!base) base = 'car'
+  return `${base}-${suffix}`
 }
 
 export function formatPrice(price: string, isAsk: boolean): string {
