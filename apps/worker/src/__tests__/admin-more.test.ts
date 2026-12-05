@@ -75,7 +75,11 @@ describe('削除＝片付け（V2l）', () => {
     expect((await send('GET', '/api/admin/owner', undefined, staff)).status).toBe(403)
     expect((await send('GET', '/api/admin/owner', undefined, await auth())).status).toBe(200)
     expect((await app.request(`/api/admin/vehicle/${WISH}`, { method: 'DELETE', headers: { 'X-Admin-API-Key': ADMIN_KEY } }, env())).status).toBe(401)
-    const owner = await send('DELETE', `/api/admin/vehicle/${WISH}`, undefined, await auth())
+    // 渡した車両IDが一覧の行と違えば、何も消さずに 409（同じURLの別の車を守る）
+    expect((await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=other-car`, undefined, await auth())).status).toBe(409)
+    expect(t.bucket.objects.has(`lp/${WISH}/1-publx0.html`)).toBe(true)
+    expect((await listingOf(t.bucket)).rows).toHaveLength(1)
+    const owner = await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=${VID}`, undefined, await auth())
     expect(owner.status).toBe(200)
     expect(t.bucket.objects.has(`lp/${WISH}/1-publx0.html`)).toBe(false)
     expect((await listingOf(t.bucket)).rows).toEqual([])

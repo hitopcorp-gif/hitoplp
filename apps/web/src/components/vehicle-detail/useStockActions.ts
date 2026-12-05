@@ -1,34 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
 import { audioKeyFrom, getListingState, synthesizeAudio } from '@/lib/stock-api'
 import { listVehicle, unlistVehicle } from '@/lib/publish'
-import type { CarBasicInfo, CarPhoto, GeneratedContent, Vehicle } from '@/types'
+import type { GeneratedContent, Vehicle } from '@/types'
 
 // 公開・売約・非公開・削除（片付け）。ボタンと手順は今のまま、裏で「読んだ版」を付けて送る。
 // 公開先（R2）が断った時（409 など）は Firestore の状態を変えず、1文だけ出す（読み直せばそのまま続けられる）
-
-export type Latest = {
-  content: GeneratedContent | null
-  basicInfo: CarBasicInfo | null
-  photos: CarPhoto[] | null
-  detailPhotoUrls: [string, string, string, string] | undefined
-}
 
 type Args = {
   id: string | undefined
   vehicle: Vehicle | null
   setVehicle: (fn: (prev: Vehicle | null) => Vehicle | null) => void
-  latest: Latest
   hasEdits: boolean
-  saveEdits: () => Promise<void>
+  saveEdits: () => Promise<boolean>
   onArchived: () => void
 }
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
+const STALE = '他の画面で公開状態が変わりました。読み直してください。'
+const FIRESTORE_LATER = '公開先は変わりました。車両データの保存だけ失敗したので、次に開いた時に直ります。'
 
-export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, saveEdits, onArchived }: Args) {
+export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, onArchived }: Args) {
   const [publishing, setPublishing] = useState(false)
   const [publishPhase, setPublishPhase] = useState('')
   const [publishError, setPublishError] = useState('')
@@ -81,16 +75,30 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
     }
   }
 
-  function current(): { v: Vehicle; content: GeneratedContent | null } {
-    const v = vehicle as Vehicle
-    return {
-      v: {
-        ...v,
-        basicInfo: latest.basicInfo ?? v.basicInfo,
-        photos: latest.photos ?? v.photos,
-        detailPhotoUrls: latest.detailPhotoUrls ?? v.detailPhotoUrls,
-      },
-      content: latest.content ?? v.generatedContent ?? null,
+  // 公開・売約の前に、公開先の版がこの画面で読んだ版のままかを確かめる（古い画面の編集で保存を上書きしない）
+  async function checkVersion() {
+    const s = await getListingState(vehicle?.slug ?? '')
+    const mine = !s.vehicleId || s.vehicleId === vehicleId
+    if ((mine ? s.listingVersion : 0) !== listingVersion) throw new Error(STALE)
+  }
+
+  // 変えた項目を保存したあとの、最新の車両データ（別の画面で保存した値も入る）。片付けた車は公開しない
+  async function freshVehicle(): Promise<{ v: Vehicle; content: GeneratedContent | null }> {
+    const snap = await getDoc(doc(db, VEHICLES, vehicleId ?? ''))
+    if (!snap.exists()) throw new Error('車両データが見つかりません。画面を読み直してください。')
+    const v = { id: snap.id, ...snap.data() } as Vehicle
+    if (v.archivedAt) throw new Error('この車は片付け済みです。社長の画面で戻してから公開してください。')
+    return { v, content: v.generatedContent ?? null }
+  }
+
+  // 公開先が変わったら、画面の状態は先に合わせる（Firestore の保存だけ失敗しても、古いボタンで逆の操作をさせない）
+  async function recordStatus(v: Vehicle, fields: Record<string, unknown>, status: Vehicle['status']) {
+    setVehicle((prev) => (prev ? { ...prev, status } : prev))
+    try {
+      await updateDoc(doc(db, VEHICLES, v.id), { ...fields, status, updatedAt: serverTimestamp() })
+    } catch (e) {
+      console.warn('status save failed:', message(e, ''))
+      setNotice(FIRESTORE_LATER)
     }
   }
 
@@ -112,8 +120,9 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
   }
 
   async function list(status: 'published' | 'sold') {
-    if (hasEdits) await saveEdits()
-    const { v, content } = current()
+    await checkVersion()
+    if (hasEdits && !(await saveEdits())) throw new Error('編集の保存に失敗しました。保存してから、もう一度お試しください。')
+    const { v, content } = await freshVehicle()
     if (!content) throw new Error('コンテンツがまだ生成されていません')
     const withAudio = status === 'published' ? await ensureAudio(v, content) : v
     const r = await listVehicle(
@@ -123,13 +132,8 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
     )
     setListingVersion(r.listingVersion)
     setNotice(r.notice ?? '')
-    // 公開先の更新が済んでから Firestore と画面の状態を変える
-    await updateDoc(doc(db, VEHICLES, v.id), {
-      status,
-      ...(status === 'sold' ? { soldAt: serverTimestamp() } : { publishedAt: serverTimestamp() }),
-      updatedAt: serverTimestamp(),
-    })
-    setVehicle((prev) => (prev ? { ...prev, status } : prev))
+    // 公開先の更新が済んでから画面と Firestore の状態を変える
+    await recordStatus(v, status === 'sold' ? { soldAt: serverTimestamp() } : { publishedAt: serverTimestamp() }, status)
   }
 
   async function unlist(status: 'draft' | 'archived') {
@@ -141,8 +145,7 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
       await updateDoc(doc(db, VEHICLES, v.id), { archivedAt: serverTimestamp(), updatedAt: serverTimestamp() })
       return
     }
-    await updateDoc(doc(db, VEHICLES, v.id), { status: 'draft', updatedAt: serverTimestamp() })
-    setVehicle((prev) => (prev ? { ...prev, status: 'draft' } : prev))
+    await recordStatus(v, {}, 'draft')
   }
 
   const handlePublish = () => {

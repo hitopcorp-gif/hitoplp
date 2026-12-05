@@ -11,7 +11,9 @@
 // 対応表（社長か担当が確かめたもの）: { "<slug>": { "vehicleId": "<vehiclesV2 の文書ID>", "sourceVehicleId": "<在庫管理の車両ID>", "firestoreDocId": "<vehicles の文書ID>" } }
 //   vehicleId を省くと firestoreDocId（無ければスラッグ）をそのまま使う。
 // 旧い音声（audio/{slug}.mp3）は既定では公開側に付けない。人が聞いて金額を読んでいないと確かめた車だけ
-//   --audio-ok <slug>,<slug>… で渡す（今の原稿に金額が無くても、音声が作り直されていないことがあるため）。
+//   --audio-ok <slug>=<聞いたMP3のファイル>,… で渡す（今の原稿に金額が無くても、音声が作り直されていないことがあるため）。
+//   R2 から取り直さず、人が聞いたそのファイルを新しい名前に上げる（聞いた後に旧 Worker が作り直しても混ざらない）。
+// 一覧は、新しい Worker と同じ読み取り（listing.ts の parseListing）で確かめてから書く。
 
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -19,6 +21,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { specFromHtml } from '../apps/worker/src/spec-from-html.ts'
 import { narrationHasMoney } from '../apps/worker/src/money.ts'
+import { pathToFileURL } from 'node:url'
 
 const BUCKET = 'hitoplp-images'
 const PROJECT = process.env.FIREBASE_PROJECT_ID ?? 'hitoplp'
@@ -28,7 +31,11 @@ const apply = args.includes('--apply')
 const backup = opt('--backup')
 const mappingPath = opt('--mapping')
 const out = opt('--out') ?? join(process.cwd(), 'migrate-v2-out')
-const audioOk = new Set((opt('--audio-ok') ?? '').split(',').map((x) => x.trim()).filter(Boolean))
+// slug → 人が聞いた MP3 のファイル
+const audioOk = new Map((opt('--audio-ok') ?? '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+  const i = x.indexOf('=')
+  return i > 0 ? [x.slice(0, i), x.slice(i + 1)] : [x, '']
+}))
 if (!backup || !mappingPath) {
   console.error('使い方: --backup <控えのフォルダ> --mapping <対応表.json> [--out <出力先>] [--apply]')
   process.exit(2)
@@ -64,6 +71,16 @@ async function readVehicles() {
   return new Map(docs.map((d) => [d.name.split('/').pop(), d]))
 }
 
+// 新しい Worker の一覧の読み取りを、そのまま使う（esbuild で1つのファイルにまとめて読み込む）
+const checkDir = join(out, '.check')
+mkdirSync(checkDir, { recursive: true })
+execFileSync(join(import.meta.dirname, '..', 'node_modules', '.bin', 'esbuild'), [
+  join(import.meta.dirname, '..', 'apps', 'worker', 'src', 'listing.ts'), '--bundle', '--format=esm', '--platform=neutral', '--log-level=error',
+  `--outfile=${join(checkDir, 'listing.mjs')}`,
+])
+const { parseListing } = await import(pathToFileURL(join(checkDir, 'listing.mjs')).href)
+const workerAccepts = (doc) => { try { parseListing(doc); return '' } catch (err) { return err instanceof Error ? err.message : String(err) } }
+
 const vehicles = args.includes('--no-firestore') ? new Map() : await readVehicles()
 const stampNow = nowIso.replace(/[-:TZ.]/g, '').slice(0, 14)
 const audioCopies = []
@@ -89,15 +106,27 @@ for (const e of oldIndex) {
   const narration = doc?.fields?.generatedContent?.mapValue?.fields?.narrationText?.stringValue ?? ''
   // 旧い音声は、人が聞いて確かめた車（--audio-ok）で、しかも今の原稿にも金額が無い車だけ公開側に付ける
   // 公開側は新しい名前に写した音声を指す（旧い名前 audio/{slug}.mp3 は旧 Worker が書き戻せるので指さない）
-  const audioKey = audioOk.has(slug) && !(narration && narrationHasMoney(narration)) ? `audio/${slug}/${stampNow}-legacy.mp3` : undefined
-  if (audioKey) audioCopies.push({ from: `audio/${slug}.mp3`, to: audioKey })
-  rows.push({
+  const heard = audioOk.get(slug)
+  if (heard !== undefined && (!heard || !existsSync(heard))) { problems.push(`${slug}: --audio-ok に聞いた MP3 のファイルが無い（${heard || '未指定'}）`); continue }
+  const audioKey = heard && !(narration && narrationHasMoney(narration)) ? `audio/${slug}/${stampNow}-legacy.mp3` : undefined
+  if (audioKey) audioCopies.push({ file: heard, to: audioKey, sha: sha(readFileSync(heard)) })
+  let row = {
     slug, vehicleId, status: e.status, listingVersion: 1, htmlKey,
     name: String(e.name ?? ''), nameJa: String(e.nameJa ?? ''), year: Number(e.year) || 0, heroUrl: String(e.heroUrl ?? ''),
     ...(audioKey ? { audioKey } : {}), ...(spec ? { publishedSpec: spec } : {}),
-  })
+  }
+  // 新しい Worker が読めない仕様欄は付けない（再公開まで価格なし）。それでも読めない行は止める
+  let specNote = spec ? 'OK' : '読めない（再公開まで価格なし）'
+  if (workerAccepts({ version: 1, rows: [row] }) && row.publishedSpec) {
+    const { publishedSpec: _drop, ...rest } = row
+    row = rest
+    specNote = 'Worker の条件に合わない（再公開まで価格なし）'
+  }
+  const why = workerAccepts({ version: 1, rows: [row] })
+  if (why) { problems.push(`${slug}: 新しい Worker が一覧の行を読めない（${why}）`); continue }
+  rows.push(row)
   files.push({ key: htmlKey, body: html, sha: sha(html) })
-  report.push(`| ${slug} | ${e.status} | ${vehicleId} | ${sha(html).slice(0, 16)}… | ${spec ? 'OK' : '読めない（再公開まで価格なし）'} | ${audioKey ? '付ける（聞いて確認済み）' : 'なし（人が聞いて確かめたら --audio-ok で付ける）'} |`)
+  report.push(`| ${slug} | ${e.status} | ${vehicleId} | ${sha(html).slice(0, 16)}… | ${specNote} | ${audioKey ? `付ける（聞いたファイル ${sha(readFileSync(heard)).slice(0, 12)}…）` : 'なし（人が聞いて確かめたら --audio-ok で付ける）'} |`)
 }
 
 const ids = rows.map((r) => r.vehicleId)
@@ -110,6 +139,10 @@ if (new Set(ids).size !== ids.length) problems.push('対応表で同じ vehicleI
 }
 console.info(`vehiclesV2 へ写す車両データ: ${vehicles.size} 件（対応表に無い下書きも含む）`)
 const listing = { version: 1, rows, migrationEpoch: 1 }
+{
+  const why = workerAccepts(listing)
+  if (why) problems.push(`新しい Worker が一覧を読めない（${why}）`)
+}
 files.push({ key: 'lp/v2/index.json', body: Buffer.from(JSON.stringify(listing)), sha: '' })
 
 for (const f of files) {
@@ -130,25 +163,20 @@ if (!apply) {
 
 // ── ここから本番に書く（--apply）──
 const wrangler = (...a) => execFileSync('npx', ['wrangler', 'r2', 'object', ...a, '--remote'], { cwd: join(import.meta.dirname, '..', 'apps', 'worker'), stdio: ['ignore', 'pipe', 'inherit'] })
-for (const f of files) {
-  const type = f.key.endsWith('.json') ? 'application/json' : 'text/html; charset=utf-8'
-  wrangler('put', `${BUCKET}/${f.key}`, '--file', join(out, f.key), '--content-type', type)
-}
-// ④c: 書いた本文を読み戻して控えと同じか
-// 人が聞いて確かめた旧い音声を、新しい名前に写す（中身は同じ）
-for (const a of audioCopies) {
-  const tmp = join(out, 'audio-copy', a.to)
-  mkdirSync(dirname(tmp), { recursive: true })
-  wrangler('get', `${BUCKET}/${a.from}`, '--file', tmp)
-  wrangler('put', `${BUCKET}/${a.to}`, '--file', tmp, '--content-type', 'audio/mpeg')
-}
-for (const f of files.filter((x) => x.sha)) {
-  const back = join(out, 'readback', f.key)
+const putAndCheck = (key, file, type, want) => {
+  wrangler('put', `${BUCKET}/${key}`, '--file', file, '--content-type', type)
+  const back = join(out, 'readback', key)
   mkdirSync(dirname(back), { recursive: true })
-  wrangler('get', `${BUCKET}/${f.key}`, '--file', back)
-  if (sha(readFileSync(back)) !== f.sha) throw new Error(`SHA-256 が控えと違う: ${f.key}`)
+  wrangler('get', `${BUCKET}/${key}`, '--file', back)
+  if (sha(readFileSync(back)) !== want) throw new Error(`SHA-256 が手元と違う: ${key}`)
 }
-console.info('R2: 本文と新しい一覧を書き、全ての本文の SHA-256 が控えと同じことを確かめました')
+// 一覧は最後に書く（一覧が指す本文・音声が、先に全部そろっているように）
+// 人が聞いて確かめた MP3 を、そのまま新しい名前に上げる（④c と同じく読み戻して照合）
+for (const a of audioCopies) putAndCheck(a.to, a.file, 'audio/mpeg', a.sha)
+// ④c: 書いた本文を読み戻して控えと同じか
+for (const f of files.filter((x) => x.sha)) putAndCheck(f.key, join(out, f.key), 'text/html; charset=utf-8', f.sha)
+wrangler('put', `${BUCKET}/lp/v2/index.json`, '--file', join(out, 'lp/v2/index.json'), '--content-type', 'application/json')
+console.info('R2: 本文・音声を書いて SHA-256 を照合し、最後に新しい一覧を書きました')
 
 // vehicles → vehiclesV2。全ての車両データを写す（下書きも。対応表に無い車は文書IDをそのまま使い、sourceVehicleId は付けない）。
 // 対応表の車は vehicleId を文書IDにして sourceVehicleId を足す。旧 vehicles は書き換えない

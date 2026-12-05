@@ -5,7 +5,7 @@ import { hasMoney, replaceMoneyInBody } from '../money'
 import { rewriteLp } from '../lp-rewrite'
 import { readFlags } from '../flags'
 import { fixture, listingOf, pricing, row, spec, WISH } from './seed'
-import { env, putStatus, send, setupAdminTests, t, VID } from './admin-setup'
+import { auth, env, putStatus, send, setupAdminTests, t, VID } from './admin-setup'
 
 setupAdminTests()
 
@@ -19,10 +19,26 @@ describe('公開状態の取り違えを防ぐ', () => {
     expect(t.bucket.snapshot()).toEqual(before)
   })
 
-  it('一度も公開していない車（行が無い・同じURLの行は別の車）の片付けは、書かずに通る', async () => {
+  it('一度も公開していない車の片付けは本文の無い印を残し、古い画面からの初回公開（版 0）を 409 で断る', async () => {
+    // 下書きへ戻すのは書かずに通る
     const before = t.bucket.snapshot()
-    expect((await send('POST', '/api/lp-index', { slug: WISH, vehicleId: VID, expectedVersion: 0, status: 'archived' })).status).toBe(200)
+    expect((await send('POST', '/api/lp-index', { slug: WISH, vehicleId: VID, expectedVersion: 0, status: 'draft' })).status).toBe(200)
     expect(t.bucket.snapshot()).toEqual(before)
+    const res = await send('POST', '/api/lp-index', { slug: WISH, vehicleId: VID, expectedVersion: 0, status: 'archived' })
+    expect(res.status).toBe(200)
+    expect((await listingOf(t.bucket)).rows[0]).toMatchObject({ slug: WISH, vehicleId: VID, status: 'archived', htmlKey: '', listingVersion: 1 })
+    // 片付けのやり直し（版 1）も通る。公開ページは 404 のまま
+    expect((await send('POST', '/api/lp-index', { slug: WISH, vehicleId: VID, expectedVersion: 1, status: 'archived' })).status).toBe(200)
+    expect((await app.request(`/public/${WISH}`, {}, env())).status).toBe(404)
+    expect((await app.request('/sitemap.xml', {}, env())).status).toBe(200)
+    // 片付ける前に開いていた古い画面（版 0）からの公開は断られる
+    expect((await putStatus('published', 0)).status).toBe(409)
+    // 社長の完全な削除で印も消える
+    expect((await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=${VID}`, undefined, await auth())).status).toBe(200)
+    expect((await listingOf(t.bucket)).rows).toEqual([])
+  })
+
+  it('同じURLの行が別の車のものなら、片付けは書かずに通る', async () => {
     await putStatus('published', 0)
     expect((await send('POST', '/api/lp-index', { slug: WISH, vehicleId: 'another-car', expectedVersion: 0, status: 'archived' })).status).toBe(200)
     expect((await listingOf(t.bucket)).rows[0]).toMatchObject({ vehicleId: VID, status: 'published' })
@@ -55,9 +71,22 @@ describe('価格の表示条件', () => {
   it('走行距離か車検が空なら総額を出さない。仕様区分は車名にエンジン・ミッション・駆動を添える', () => {
     const r = row(WISH, { publishedSpec: spec({ mileage: '' }) })
     expect(effectivePrice(pricing(r.vehicleId), r, Date.UTC(2026, 11, 6)).kind).toBe('none')
+    // 主な仕様区分（エンジン・ミッション・駆動のどれも無い）が欠けても出さない
+    const noClass = row(WISH, { publishedSpec: spec({ transmission: undefined }) })
+    expect(effectivePrice(pricing(noClass.vehicleId), noClass, Date.UTC(2026, 11, 6)).kind).toBe('none')
+    // 保証「あり」は期間か距離が要る
+    const w = (detail: string) => ({ ...pricing(VID), adItems: { ...pricing(VID).adItems, warranty: { has: true, detail } } })
+    const r2 = row(WISH, { vehicleId: VID, publishedSpec: spec() })
+    expect(effectivePrice(w('保証付き'), r2, Date.UTC(2026, 11, 6)).kind).toBe('none')
+    expect(effectivePrice(w('3か月または3,000km'), r2, Date.UTC(2026, 11, 6)).kind).toBe('valid')
     const ok = row(WISH, { publishedSpec: spec({ engine: '1.8L', transmission: 'AT', drive: 'FWD' }) })
     const html = rewriteLp(fixture(WISH), { row: ok, price: effectivePrice(pricing(ok.vehicleId), ok, Date.UTC(2026, 11, 6)), flags: readFlags({}), categoryUrl: null, year: 2026 })
     expect(html).toContain('Toyota Wish 1.8S（1.8L・AT・FWD）')
+    // 車台番号を全桁貼っても、出すのは下3桁だけ
+    const full = { ...pricing(ok.vehicleId), adItems: { ...pricing(ok.vehicleId).adItems, chassisLast3: 'ZNE100123456' } }
+    const html2 = rewriteLp(fixture(WISH), { row: ok, price: effectivePrice(full, ok, Date.UTC(2026, 11, 6)), flags: readFlags({}), categoryUrl: null, year: 2026 })
+    expect(html2).not.toContain('ZNE10')
+    expect(html2).toContain('456')
   })
 
   it('下書きに戻した車で修復歴を直して価格を保存すると、その値で記録され、再公開で価格が止まらない', async () => {
@@ -78,8 +107,9 @@ describe('価格の表示条件', () => {
 
 describe('金額と音声の漏れ', () => {
   it('「468万」のように円の付かない金額も見つけ、走行距離などは見つけない', () => {
-    for (const s of ['468万', '総額468万で', '49.9万！']) expect(hasMoney(s), s).toBe(true)
-    for (const s of ['6.5万km', '10万キロ', '3万台', '1万回']) expect(hasMoney(s), s).toBe(false)
+    for (const s of ['468万', '総額468万で', '49.9万！', '468万5000', '468万5千', '468万 5,000で', '468万五千']) expect(hasMoney(s), s).toBe(true)
+    for (const s of ['6.5万km', '10万キロ', '3万台', '1万回', '3万5000km', '3万5千キロ', '1万2000回']) expect(hasMoney(s), s).toBe(false)
+    expect(replaceMoneyInBody('総額468万5000です')).toBe('総額価格欄の金額です')
     expect(replaceMoneyInBody('<p>お値段は468万です</p>')).not.toContain('468万')
   })
 

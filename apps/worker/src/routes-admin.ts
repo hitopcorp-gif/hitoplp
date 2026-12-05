@@ -194,10 +194,12 @@ adminRoutes.post('/api/tts', requireWritesOn, requireStaff, async (c) => {
   const now = nowMs()
   const saved = await saveAudio(c.env, b.slug, kind, b.text, audio, now)
   let publicApplied = false
+  let publicFailed = false // 公開中の車の一覧を書き換えられなかった（公開ページは前の音声のまま）
   if (kind === 'lp') {
     try {
       publicApplied = await applyAudioToListing(c.env, b.slug, typeof b.vehicleId === 'string' ? b.vehicleId : null, saved, now)
     } catch (e) {
+      publicFailed = true
       console.error('audio not applied to listing:', String(e))
     }
   }
@@ -205,7 +207,9 @@ adminRoutes.post('/api/tts', requireWritesOn, requireStaff, async (c) => {
     audioKey: saved.audioKey,
     audioUrl: `${SITE.apiOrigin}/api/admin/audio/${saved.audioKey}`,
     publicApplied,
-    notice: kind === 'lp' && !saved.moneyFree ? MONEY_NOTICE : null,
+    notice: kind === 'lp' && !saved.moneyFree
+      ? MONEY_NOTICE
+      : publicFailed ? '音声は作れましたが、公開ページへの反映に失敗しました。もう一度「再生成」を押してください。' : null,
   })
 })
 
@@ -234,10 +238,10 @@ adminRoutes.delete('/api/admin/vehicle/:slug', requireWritesOn, requireOwner, as
   if (badSlug(slug)) return c.json({ error: 'bad slug' }, 400)
   const bucket = c.env.IMAGES
   try {
-    const row = await removeArchivedRow(bucket, slug)
-    // 一度も公開していない車（行が無い）は、管理画面が渡した車両IDの分だけを消す
-    const vehicleId = row?.vehicleId ?? c.req.query('vehicleId') ?? ''
+    // 管理画面が渡した車両IDと一覧の行が違えば、何も消さずに断る（同じURLの別の車を守る）
+    const vehicleId = c.req.query('vehicleId') ?? ''
     if (!vehicleId) return c.json({ error: 'vehicleId required' }, 400)
+    await removeArchivedRow(bucket, slug, vehicleId)
     const removePrefix = async (prefix: string) => {
       let cursor: string | undefined
       do {

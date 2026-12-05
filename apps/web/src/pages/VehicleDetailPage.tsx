@@ -54,13 +54,20 @@ export function VehicleDetailPage() {
     })
   }, [id])
 
-  const hasEdits = Boolean(editedBasicInfo || editedPhotos || editedContent || detailPhotoUrls)
+  // 画面で実際に変えた項目だけ（開いただけの値は保存しない。別の画面で保存した新しい値を古い値で戻さないため）。
+  // 読み込み・保存の時に同じ値を両方へ入れるので、変えた項目だけが別の値になる
+  const dirty = {
+    content: editedContent !== null && editedContent !== (vehicle?.generatedContent ?? null),
+    detailPhotoUrls: detailPhotoUrls !== undefined && detailPhotoUrls !== vehicle?.detailPhotoUrls,
+    basicInfo: editedBasicInfo !== null && editedBasicInfo !== vehicle?.basicInfo,
+    photos: editedPhotos !== null && editedPhotos !== vehicle?.photos,
+  }
+  const hasEdits = dirty.content || dirty.detailPhotoUrls || dirty.basicInfo || dirty.photos
   const {
     publishing, publishPhase, publishError, notice, setNotice, listingVersion,
     handlePublish, handleMarkSold, handleRestoreFromSold, handleDelete,
   } = useStockActions({
     id, vehicle, setVehicle, hasEdits,
-    latest: { content: editedContent, basicInfo: editedBasicInfo, photos: editedPhotos, detailPhotoUrls },
     saveEdits: () => handleSaveEdit(),
     onArchived: () => navigate('/'),
   })
@@ -85,8 +92,9 @@ export function VehicleDetailPage() {
     }
   }
 
-  async function handleSaveEdit() {
-    if (!id) return
+  // 変えた項目だけを保存する。保存できたら true（公開の前の保存が失敗したら、公開に進まない）
+  async function handleSaveEdit(): Promise<boolean> {
+    if (!id) return false
     setSaving(true)
     setSaveError('')
     setSaveOk(false)
@@ -96,10 +104,10 @@ export function VehicleDetailPage() {
       const updates: { [key: string]: unknown } = {
         updatedAt: serverTimestamp(),
       }
-      if (editedContent) updates.generatedContent = editedContent
-      if (detailPhotoUrls) updates.detailPhotoUrls = detailPhotoUrls
-      if (editedBasicInfo) updates.basicInfo = editedBasicInfo
-      if (editedPhotos) {
+      if (dirty.content && editedContent) updates.generatedContent = editedContent
+      if (dirty.detailPhotoUrls && detailPhotoUrls) updates.detailPhotoUrls = detailPhotoUrls
+      if (dirty.basicInfo && editedBasicInfo) updates.basicInfo = editedBasicInfo
+      if (dirty.photos && editedPhotos) {
         // File オブジェクトは Firestore に保存できないので除去
         updates.photos = editedPhotos.map((p) => ({
           id: p.id,
@@ -118,17 +126,19 @@ export function VehicleDetailPage() {
       setVehicle((prev) => {
         if (!prev) return prev
         const next: Vehicle = { ...prev }
-        if (editedContent) next.generatedContent = editedContent
-        if (detailPhotoUrls) next.detailPhotoUrls = detailPhotoUrls
-        if (editedBasicInfo) next.basicInfo = editedBasicInfo
-        if (editedPhotos) next.photos = editedPhotos
+        if (dirty.content && editedContent) next.generatedContent = editedContent
+        if (dirty.detailPhotoUrls && detailPhotoUrls) next.detailPhotoUrls = detailPhotoUrls
+        if (dirty.basicInfo && editedBasicInfo) next.basicInfo = editedBasicInfo
+        if (dirty.photos && editedPhotos) next.photos = editedPhotos
         return next
       })
 
       setSaveOk(true)
       setTimeout(() => setSaveOk(false), 2500)
+      return true
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : '保存に失敗しました')
+      return false
     } finally {
       setSaving(false)
     }

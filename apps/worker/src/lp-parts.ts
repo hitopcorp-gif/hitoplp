@@ -90,7 +90,8 @@ function adRows(spec: PublishedSpec, p: Extract<EffectivePrice, { kind: 'valid' 
       ? '預託済み（リサイクル預託金相当額を支払総額に含みます）'
       : '未預託（廃棄時にリサイクル料金の支払いが必要です）'],
     ['塗色', a.color.trim()],
-    ['車台番号（下3桁）', a.chassisLast3.trim()],
+    // 全桁を貼られても、出すのは下3桁だけ
+    ['車台番号（下3桁）', a.chassisLast3.trim().slice(-3)],
   ]
 }
 

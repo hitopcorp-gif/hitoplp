@@ -145,9 +145,15 @@ export type EffectivePrice =
   | { kind: 'valid'; totalYen: number; bodyYen: number; feesYen: number; condition: string; adItems: AdItems }
   | { kind: 'ask' | 'none'; reason: string }
 
+// 保証「あり」の内容には、期間か走行距離が要る（「保証付き」だけでは足りない）
+export const WARRANTY_TERM = /[0-9０-９一二三四五六七八九十百千]\s?(?:年|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|日|週間|km|ｋｍ|Km|KM|キロ|マイル)|無制限/
+// 主な仕様区分（エンジン・変速機・駆動方式のどれか）
+export const hasSpecClass = (spec: { engine?: string; transmission?: string; drive?: string }) =>
+  [spec.engine, spec.transmission, spec.drive].some((v) => (v ?? '').trim() !== '')
+
 export function adItemsComplete(a: AdItems): boolean {
   return MONTH.test(a.firstRegistration) && (a.inspection === 'with' || a.inspection === 'without')
-    && (!a.warranty.has || a.warranty.detail.trim() !== '')
+    && (!a.warranty.has || WARRANTY_TERM.test(a.warranty.detail))
     && (a.recycle === 'deposited' || a.recycle === 'not_deposited')
     && a.color.trim() !== '' && /^[A-Za-z0-9]{3,}$/.test(a.chassisLast3.trim())
 }
@@ -170,8 +176,8 @@ export function effectivePrice(entry: PricingEntry | undefined, row: ListingRow,
   if (!adItemsComplete(entry.adItems)) return { kind: 'none', reason: 'ad-items' }
   const spec = row.publishedSpec
   if (!spec) return { kind: 'none', reason: 'no-published-spec' }
-  // 車名・走行距離・車検（publishedSpec から出す必要表示事項）が空なら出さない
-  if (!spec.name.trim() || !spec.mileage.trim() || !spec.shaken.trim()) return { kind: 'none', reason: 'ad-items' }
+  // 車名・主な仕様区分・走行距離・車検（publishedSpec から出す必要表示事項）が空なら出さない
+  if (!spec.name.trim() || !hasSpecClass(spec) || !spec.mileage.trim() || !spec.shaken.trim()) return { kind: 'none', reason: 'ad-items' }
   if (entry.pricedSpec && (entry.pricedSpec.year !== spec.year || entry.pricedSpec.hasRepairHistory !== spec.hasRepairHistory)) {
     return { kind: 'none', reason: 'spec-changed' }
   }

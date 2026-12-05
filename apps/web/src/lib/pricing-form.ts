@@ -42,9 +42,19 @@ export function initialPricing(entry: PricingEntry | null, basic: CarBasicInfo):
 }
 
 // まだ入っていない項目の名前（空ならサイトに価格が出る）
-export function missingItems(p: PricingInput, monthlyFees = false): string[] {
+// Worker（pricing.ts の WARRANTY_TERM・hasSpecClass）と同じ条件
+const WARRANTY_TERM = /[0-9０-９一二三四五六七八九十百千]\s?(?:年|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|日|週間|km|ｋｍ|Km|KM|キロ|マイル)|無制限/
+type SpecForPrice = { name: string; mileage: string; shaken: string; engine?: string; transmission?: string; drive?: string }
+
+export function missingItems(p: PricingInput, monthlyFees = false, spec?: SpecForPrice): string[] {
   if (p.isAsk) return []
   const out: string[] = []
+  if (spec) {
+    if (!spec.name.trim()) out.push('車名（基本情報）')
+    if (![spec.engine, spec.transmission, spec.drive].some((v) => (v ?? '').trim())) out.push('エンジン・ミッション・駆動のどれか（基本情報）')
+    if (!spec.mileage.trim()) out.push('走行距離（基本情報）')
+    if (!spec.shaken.trim()) out.push('車検（基本情報）')
+  }
   if (monthlyFees && p.registrationTiming === 'current' && !p.annualAutoTaxYen) out.push('自動車税の年額')
   if (!p.totalPriceYen) out.push('支払総額')
   if (!p.bodyPriceYen) out.push('車両本体')
@@ -54,7 +64,7 @@ export function missingItems(p: PricingInput, monthlyFees = false): string[] {
   const a = p.adItems
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(a.firstRegistration)) out.push('初度登録年月')
   if (!a.inspection) out.push('定期点検整備')
-  if (a.warranty.has && !a.warranty.detail.trim()) out.push('保証の内容')
+  if (a.warranty.has && !WARRANTY_TERM.test(a.warranty.detail)) out.push('保証の期間か距離（例 3か月・3,000km）')
   if (!a.recycle) out.push('リサイクル料金')
   if (!a.color.trim()) out.push('塗色')
   if (!/^[A-Za-z0-9]{3,}$/.test(a.chassisLast3.trim())) out.push('車台番号の下3桁')

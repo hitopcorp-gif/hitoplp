@@ -68,7 +68,7 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
     ...form, totalPriceYen: yenFromInput(total), bodyPriceYen: yenFromInput(body),
     ...(monthlyFees ? { annualAutoTaxYen: yenFromInput(tax) } : {}),
   }
-  const missing = missingItems(current, monthlyFees)
+  const missing = missingItems(current, monthlyFees, specOf(basicInfo))
   const set = (patch: Partial<PricingInput>) => setForm({ ...form, ...patch })
   const setAd = (patch: Partial<AdItems>) => setForm({ ...form, adItems: { ...form.adItems, ...patch } })
 
@@ -141,7 +141,7 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
             <Field title="保証の内容（期間・距離）"><input className={input} value={form.adItems.warranty.detail} onChange={(e) => setAd({ warranty: { has: true, detail: e.target.value } })} placeholder="例 3か月または3,000km" /></Field>
           )}
           <Field title="塗色"><input className={input} value={form.adItems.color} onChange={(e) => setAd({ color: e.target.value })} /></Field>
-          <Field title="車台番号の下3桁"><input className={input} value={form.adItems.chassisLast3} onChange={(e) => setAd({ chassisLast3: e.target.value })} /></Field>
+          <Field title="車台番号の下3桁"><input className={input} value={form.adItems.chassisLast3} onChange={(e) => setAd({ chassisLast3: e.target.value.trim().slice(-3) })} /></Field>
           <div className="col-span-2">
             <Field title="メーター交換（あれば交換前後の距離）"><input className={input} value={form.adItems.meterNote} onChange={(e) => setAd({ meterNote: e.target.value })} /></Field>
           </div>

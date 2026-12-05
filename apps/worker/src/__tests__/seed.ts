@@ -36,7 +36,7 @@ export function makeEnv(bucket: FakeR2Bucket, overrides: Record<string, string> 
 }
 
 export const spec = (over: Partial<PublishedSpec> = {}): PublishedSpec => ({
-  name: 'Toyota Wish 1.8S', year: 2009, mileage: '6.5万km', shaken: '2027年3月', hasRepairHistory: false, ...over,
+  name: 'Toyota Wish 1.8S', year: 2009, mileage: '6.5万km', shaken: '2027年3月', hasRepairHistory: false, transmission: 'AT', ...over,
 })
 
 export function row(slug: string, over: Partial<ListingRow> = {}): ListingRow {
