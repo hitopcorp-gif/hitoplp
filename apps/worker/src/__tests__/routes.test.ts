@@ -26,6 +26,8 @@ const WRITE_ENDPOINTS: Array<[string, string, RequestInit]> = [
   ['POST', '/api/scrape', { body: JSON.stringify({ url: 'https://example.com/' }), headers: { 'content-type': 'application/json' } }],
   ['POST', '/api/tts', { body: JSON.stringify({ text: 'x', slug: 'some-car' }), headers: { 'content-type': 'application/json' } }],
   ['POST', '/api/generate', { body: JSON.stringify({ prompt: 'x' }), headers: { 'content-type': 'application/json' } }],
+  ['POST', '/api/fal/vertical', { body: JSON.stringify({ imageUrl: 'https://hitoplp-api.hitopcorp.workers.dev/api/image/a.webp' }), headers: { 'content-type': 'application/json' } }],
+  ['GET', '/api/fal/reel/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0', {}],
   ['POST', '/api/lp-index', { body: JSON.stringify({ slug: 'some-car', entry: null }), headers: { 'content-type': 'application/json' } }],
 ]
 

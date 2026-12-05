@@ -21,4 +21,5 @@ bucket_name = "hitoplp-images"
 # ANTHROPIC_API_KEY
 # ELEVENLABS_API_KEY
 # ELEVENLABS_VOICE_ID
+# FAL_KEY  (fal.ai の鍵。SNS用の縦長画像・リール動画。管理画面のプログラムには置かない)
 # ADMIN_API_KEY  (for /api/admin/* endpoints; required by /lp-publish skill)

@@ -1,25 +1,45 @@
-import { fal } from '@fal-ai/client'
-import { uploadObject } from './api'
+import { apiFetch, uploadObject } from './api'
 
-const FAL_KEY = import.meta.env.VITE_FAL_KEY
+// fal.ai の生成は Worker（/api/fal/...）に頼む。fal.ai の鍵は Worker にだけ置き、このプログラムには入れない。
+// 指示文・モデルも Worker 側（apps/worker/src/fal.ts）で決まっている。
+type FalKind = 'vertical' | 'reel'
+type FalStatus = { status: 'IN_QUEUE' | 'IN_PROGRESS'; queuePosition?: number } | { status: 'COMPLETED'; url: string }
 
-if (FAL_KEY) {
-  fal.config({ credentials: FAL_KEY })
+const POLL_MS = 5000
+const TIMEOUT_MS = 20 * 60 * 1000
+
+async function errorText(res: Response, label: string): Promise<string> {
+  const raw = await res.text().catch(() => '')
+  let detail = raw
+  try {
+    detail = (JSON.parse(raw) as { error?: string }).error ?? raw
+  } catch { /* 文字のまま */ }
+  return `${label}（${res.status}）: ${detail}`.trim()
 }
 
-const VERTICAL_PROMPT = `Extend this image vertically to 9:16 aspect ratio (1080x1920). High quality, photorealistic, sharp details.
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-Rules:
-- Do NOT crop, resize, or modify the car in any way
-- Do NOT add any text or watermark
-- Keep the existing "HitopCorp" logo and shield on the wall, but reposition it: place it centered horizontally, near the top of the image, and make it approximately 20% larger than the original
-- Only extend the background upward and downward
-- Keep the exact same studio background color, lighting, and floor reflection
-- The car must remain fully visible with no parts cut off
-- Center the car vertically in the final image
-- Maintain sharp edges, reflections, and fine details of the original image`
+export async function runFal(kind: FalKind, imageUrl: string, onWaiting?: (status: FalStatus) => void): Promise<string> {
+  const res = await apiFetch(`/api/fal/${kind}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ imageUrl }),
+  })
+  if (!res.ok) throw new Error(await errorText(res, 'fal.ai への依頼に失敗しました'))
+  const { requestId } = await res.json() as { requestId: string }
 
-const REEL_PROMPT = 'Cinematic luxury car showcase. The car is parked in a showroom, engine off. First half: slow camera orbit around the car showing the full body and studio environment. Second half: camera smoothly zooms in toward the front, focusing on headlights, grille and badge details. Keep the wall-mounted logo and shield sign visible throughout. Premium studio lighting with sharp reflections on bodywork. High detail, photorealistic, 4K quality. No text, no people, no watermarks.'
+  const started = Date.now()
+  for (;;) {
+    await sleep(POLL_MS)
+    const st = await apiFetch(`/api/fal/${kind}/${requestId}`)
+    if (!st.ok) throw new Error(await errorText(st, 'fal.ai の生成に失敗しました'))
+    const status = await st.json() as FalStatus
+    if (status.status === 'COMPLETED') return status.url
+    onWaiting?.(status)
+    if (Date.now() - started > TIMEOUT_MS) throw new Error('fal.ai の生成が20分たっても終わりません')
+  }
+}
+
 // fal.ai で生成できたが R2 への保存がまだの成果物（入力ごと）。
 // 保存だけ失敗した時に、やり直しで生成から繰り返して料金が二重にかからないようにする（このタブを開いている間だけ）
 const unsavedOutputs = new Map<string, string>()
@@ -52,36 +72,19 @@ async function saveOutput(cacheKey: string, outputUrl: string, key: string, cont
   return url
 }
 
-const REEL_NEGATIVE = 'blur, distort, low quality, text, watermark, people, cartoon, anime, drawing, spinning wheels, rotating wheels, driving, moving car'
-
 /**
  * Step 1: 横長ヒーロー写真 → 縦長9:16画像に背景拡張
- * fal.ai Nano Banana Pro を使用
+ * fal.ai Nano Banana Pro を使用（Worker 経由）
  */
 export async function generateVerticalImage(
   imageUrl: string,
   slug: string,
   onProgress?: (phase: string) => void,
 ): Promise<string> {
-  if (!FAL_KEY) throw new Error('FAL_KEY が設定されていません')
-
   onProgress?.('縦長画像を生成中...')
 
   const cacheKey = `vertical:${slug}:${imageUrl}`
-  const outputUrl = await generateOnce(cacheKey, async () => {
-    const result = await fal.subscribe('fal-ai/nano-banana-pro/edit', {
-      input: {
-        image_urls: [imageUrl],
-        aspect_ratio: '9:16',
-        prompt: VERTICAL_PROMPT,
-      },
-    })
-
-    const images = (result as { data?: { images?: Array<{ url: string }> }; images?: Array<{ url: string }> })
-    const outputImages = images.data?.images ?? images.images
-    if (!outputImages?.[0]?.url) throw new Error('縦長画像の生成に失敗しました')
-    return outputImages[0].url
-  })
+  const outputUrl = await generateOnce(cacheKey, () => runFal('vertical', imageUrl))
 
   // R2に保存（中身が PNG でも Worker が実際の形式で保存する）
   onProgress?.('縦長画像を保存中...')
@@ -90,7 +93,7 @@ export async function generateVerticalImage(
 
 /**
  * Step 2: 縦長画像 → 15秒リール動画（2カット構成）
- * fal.ai Kling v3 Pro を使用
+ * fal.ai Kling 2.5 Turbo Pro を使用（Worker 経由）
  * カット1: 8秒 オービット（車の周りを回る）
  * カット2: 7秒 ズームイン（フロント詳細に寄る）
  */
@@ -99,28 +102,10 @@ export async function generateReelVideo(
   slug: string,
   onProgress?: (phase: string) => void,
 ): Promise<string> {
-  if (!FAL_KEY) throw new Error('FAL_KEY が設定されていません')
-
   onProgress?.('リール動画を生成中（5〜10分）...')
 
   const cacheKey = `reel:${slug}:${verticalImageUrl}`
-  const outputUrl = await generateOnce(cacheKey, async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = await fal.subscribe('fal-ai/kling-video/v2.5-turbo/pro/image-to-video' as any, {
-      input: {
-        prompt: REEL_PROMPT,
-        image_url: verticalImageUrl,
-        duration: '10',
-        negative_prompt: REEL_NEGATIVE,
-        aspect_ratio: '9:16',
-      },
-    })
-
-    const video = (result as { data?: { video?: { url: string } }; video?: { url: string } })
-    const videoUrl = video.data?.video?.url ?? video.video?.url
-    if (!videoUrl) throw new Error('リール動画の生成に失敗しました')
-    return videoUrl
-  })
+  const outputUrl = await generateOnce(cacheKey, () => runFal('reel', verticalImageUrl))
 
   // R2に保存
   onProgress?.('リール動画を保存中...')

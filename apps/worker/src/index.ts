@@ -6,6 +6,7 @@ import { requireAdmin, requireStaff } from './auth'
 import { isPublicObjectKey, normalizeContentType, storedContentType, uploadRuleFor, SLUG_PATTERN } from './upload-policy'
 import { isListedLp, LpIndexConflictError, LpIndexUnreadableError, parseLpIndexUpdate, updateLpIndex } from './lp-index'
 import { SITUATION_DEFAULT_COLOR } from './types'
+import { checkFal, FalError, isFalKind, isFalRequestId, isOwnImageUrl, submitFal } from './fal'
 import type {
   Vehicle,
   CarBasicInfo,
@@ -19,6 +20,7 @@ type Env = {
   ANTHROPIC_API_KEY: string
   ELEVENLABS_API_KEY: string
   ELEVENLABS_VOICE_ID: string
+  FAL_KEY: string             // secret（fal.ai の鍵。管理画面には置かない）
   ADMIN_API_KEY: string
   ALLOWED_ORIGIN: string
   FIREBASE_PROJECT_ID: string // wrangler.toml [vars]
@@ -275,6 +277,52 @@ app.get('/api/image/:key{.+}', async (c) => {
     : 'public, max-age=31536000')
 
   return new Response(obj.body, { headers })
+})
+
+// ── fal.ai の生成（SNS用の縦長画像・リール動画）──
+//    POST で依頼を出し、GET で終わるまで様子を聞く（動画は5〜10分かかるので、1回の通信で待たない）。
+const OWN_API_ORIGIN = 'https://hitoplp-api.hitopcorp.workers.dev'
+
+function falFailure(e: unknown): { error: string; status: 502 | 500 } {
+  const error = e instanceof Error ? e.message : String(e)
+  console.error('fal.ai error:', error)
+  return { error, status: e instanceof FalError ? 502 : 500 }
+}
+
+app.post('/api/fal/:kind', requireStaff, async (c) => {
+  const kind = c.req.param('kind')
+  if (!isFalKind(kind)) return c.notFound()
+  if (!c.env.FAL_KEY) return c.json({ error: 'fal.ai の鍵（FAL_KEY）が Worker に設定されていません' }, 500)
+  let body: { imageUrl?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: 'invalid JSON body' }, 400)
+  }
+  const origins = [OWN_API_ORIGIN, new URL(c.req.url).origin]
+  if (!isOwnImageUrl(body.imageUrl, origins)) {
+    return c.json({ error: 'imageUrl はこの Worker の /api/image/ の画像だけ使えます' }, 400)
+  }
+  try {
+    const requestId = await submitFal(c.env.FAL_KEY, kind, body.imageUrl)
+    return c.json({ requestId })
+  } catch (e) {
+    const { error, status } = falFailure(e)
+    return c.json({ error }, status)
+  }
+})
+
+app.get('/api/fal/:kind/:requestId', requireStaff, async (c) => {
+  const kind = c.req.param('kind')
+  const requestId = c.req.param('requestId')
+  if (!isFalKind(kind) || !isFalRequestId(requestId)) return c.notFound()
+  if (!c.env.FAL_KEY) return c.json({ error: 'fal.ai の鍵（FAL_KEY）が Worker に設定されていません' }, 500)
+  try {
+    return c.json(await checkFal(c.env.FAL_KEY, kind, requestId))
+  } catch (e) {
+    const { error, status } = falFailure(e)
+    return c.json({ error }, status)
+  }
 })
 
 // ── カーセンサー等URLから車両情報スクレイプ ──
