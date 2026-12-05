@@ -11,7 +11,7 @@ const NOT_UNIT =
 // 「走行3万5000」「走行距離はおよそ3万」のような距離の書き方は金額にしない（間に「価格」「総額」などが入れば金額）。
 // 数の途中から当てない（「走行13万」の「3万」を金額にしない）
 const NOT_MILEAGE =
-  '(?<![0-9０-９,，.．〇一二三四五六七八九十百千万億])(?<!(?:走行|距離|メーター|ODO|走って)(?:(?!価格|総額|本体|値段|お値|支払|特価|プライス)[^。！!？?\\n<>]){0,10})'
+  '(?<![0-9０-９,，.．〇一二三四五六七八九十百千万億])(?<!(?:走行|距離|メーター|ODO|走って)(?:(?!価格|総額|本体|値段|お値|支払|特価|プライス)[^。！!？?\\n<>]){0,40})'
 // 「¥」「円」の付いた金額（仕様欄の中も含め、どこにあっても外す）
 const EXPLICIT = [
   `[¥￥]\\s?${DIGITS}`,
@@ -44,7 +44,9 @@ export function hasMoney(text: string): boolean {
 // 円を省いた読み（「ヨンヒャクロクジュウハチマン」）も、数の読みの後に「マン」「オク」が続けば金額とみなす（音声を公開側に付けないだけなので、広めに取る）
 const SPOKEN_MONEY = /(?:まん|マン|せん|セン|ひゃく|ヒャク|おく|オク)\s?(?:えん|エン)|(?:[0-9０-９]|[〇一二三四五六七八九十百千万億])\s?(?:えん|エン)|(?:いち|に|さん|よん|ご|ろく|なな|はち|きゅう|じゅう|ひゃく|びゃく|ぴゃく|せん|ぜん|イチ|ニ|サン|ヨン|ゴ|ロク|ナナ|ハチ|キュウ|ジュウ|ヒャク|ビャク|ピャク|セン|ゼン)(?:まん|マン|おく|オク)/
 export function narrationHasMoney(text: string): boolean {
-  return hasMoney(text) || SPOKEN_MONEY.test(text) || /[¥￥]/.test(text)
+  // 読みの区切り（空白・中黒・読点）を詰めてから見る（「ヨンヒャク マン」も金額）
+  const packed = text.replace(/[\s　・、,，]/g, '')
+  return hasMoney(text) || hasMoney(packed) || SPOKEN_MONEY.test(packed) || /[¥￥]/.test(text)
 }
 
 export const SNS_PRICE_NOTE = '価格は在庫ページをご覧ください'
@@ -71,7 +73,7 @@ export const BODY_MONEY_NOTE = '価格欄の金額'
 export function replaceMoneyInBody(text: string): string {
   return text.replace(MONEY_RE, BODY_MONEY_NOTE)
 }
-// 仕様欄の値: 「¥」「円」の付いた金額だけを外す（「3万5000」のような単位の無い走行距離は残す）
+// 走行距離の欄の値: 「¥」「円」の付いた金額だけを外す（「3万5000」のような単位の無い走行距離は残す）
 export function replaceExplicitMoney(text: string): string {
   return text.replace(EXPLICIT_RE, BODY_MONEY_NOTE)
 }

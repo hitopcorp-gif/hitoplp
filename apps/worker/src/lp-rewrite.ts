@@ -159,10 +159,10 @@ export function rewriteLp(raw: string, ctx: RewriteContext): string {
   // 構造化データと価格欄は目印に置き換えてから、本文の金額を外す
   html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '<!--HX-LD-->')
   html = html.replace(/<div class="price-blk[^"]*">[\s\S]*?<\/div>/, '<!--HX-PRICE-->')
-  // 仕様欄は「¥」「円」付きの金額だけを外す（単位の無い走行距離「3万5000」は残す）。価格の欄は全部の判定で外す
+  // 走行距離の欄だけは「¥」「円」付きの金額だけを外す（単位の無い「3万5000」は残す）。ほかの欄は本文と同じ判定で外す
   const kept: string[] = []
   html = html.replace(/(<span class="sp-k[^"]*">([\s\S]*?)<\/span><span class="sp-v">)([\s\S]*?)(<\/span>)/g, (m, open: string, k: string, v: string, close: string) =>
-    (/価格|総額|円/.test(k) ? m : `<!--HX-SP${kept.push(open + replaceExplicitMoney(v) + close) - 1}-->`))
+    (/走行距離/.test(k) ? `<!--HX-SP${kept.push(open + replaceExplicitMoney(v) + close) - 1}-->` : m))
   html = replaceMoneyInBody(html)
   html = html.replace(/<!--HX-SP(\d+)-->/g, (_, i: string) => kept[Number(i)])
   html = html.replace('<!--HX-LD-->', jsonLd(ctx, names, description, image))

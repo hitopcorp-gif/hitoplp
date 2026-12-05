@@ -1,4 +1,4 @@
-import { casUpdate, ConflictError } from './r2-json'
+import { casUpdate, ConflictError, readJson } from './r2-json'
 import { emptyListing, LISTING_KEY, parseListing, PURGING_MESSAGE, type ListingRow } from './listing'
 import { isoFromMs } from './jst'
 import { removePricing } from './pricing'
@@ -9,6 +9,7 @@ import { removeCategories } from './categories'
 // 消している間も行が残るので、同じURLで別の車が公開しようとしても「別の車が使っています」で断られる。
 
 const NOT_ARCHIVED = '完全な削除は、片付けた車だけにできます。'
+const TAKEN_OVER = '別の完全な削除が先に進んだので、この削除は止めました。画面を読み直してください。'
 
 // 途中で止まった削除（印が付いたまま）は、この時間を過ぎたら社長がやり直せる
 const STALE_PURGE_MS = 10 * 60 * 1000
@@ -55,10 +56,19 @@ async function removeHeldRow(bucket: R2Bucket, slug: string, token: string): Pro
   })
 }
 
-async function removePrefix(bucket: R2Bucket, prefix: string) {
+// 一覧の行に、まだ自分の印が付いているか（読むだけ）
+async function stillHeld(bucket: R2Bucket, slug: string, token: string): Promise<boolean> {
+  const doc = await readJson(bucket, LISTING_KEY, parseListing, emptyListing)
+  return doc.doc.rows.some((r) => r.slug === slug && r.purging === token)
+}
+
+// 一覧を取った「後」に印がまだ自分のものかを確かめてから消す。印がある間は同じURLで別の車は公開できないので、
+// 確かめた時点で取った一覧は全部この車の古いファイル（後から遅れて消しても、別の車の新しい本文は入っていない）
+async function removePrefix(bucket: R2Bucket, slug: string, prefix: string, token: string) {
   let cursor: string | undefined
   do {
     const page = await bucket.list({ prefix, cursor })
+    if (!(await stillHeld(bucket, slug, token))) throw new ConflictError(TAKEN_OVER)
     if (page.objects.length) await bucket.delete(page.objects.map((o) => o.key))
     cursor = page.truncated ? page.cursor : undefined
   } while (cursor)
@@ -71,8 +81,10 @@ export async function purgeVehicle(bucket: R2Bucket, slug: string, vehicleId: st
   await removePricing(bucket, slug, vehicleId)
   await removeCategories(bucket, slug, vehicleId)
   if (held === 'other') return { filesKept: true }
-  await removePrefix(bucket, `lp/${slug}/`)
-  await removePrefix(bucket, `audio/${slug}/`)
+  await removePrefix(bucket, slug, `lp/${slug}/`, token)
+  await removePrefix(bucket, slug, `audio/${slug}/`, token)
+  // 旧い名前（lp/{slug}.html 等）は、新しい公開では書けない（upload-policy）ので、別の車の物にはならない
+  if (!(await stillHeld(bucket, slug, token))) throw new ConflictError(TAKEN_OVER)
   await bucket.delete([`lp/${slug}.html`, `audio/${slug}.mp3`, `audio/${slug}-reel.mp3`])
   await removeHeldRow(bucket, slug, token)
   return { filesKept: false }

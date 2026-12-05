@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { deleteDoc, deleteField, doc, serverTimestamp, updateDoc } from 'firebase/firestore'
+import { deleteField, doc, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
 import { isOwner, purgeVehicle, restoreVehicle } from '@/lib/stock-api'
@@ -24,7 +24,13 @@ export function ArchivedVehicles({ vehicles }: { vehicles: Vehicle[] }) {
     try {
       // 公開ページは片付けたまま。戻した車は下書きになり、公開ボタンでまた出せる（先に公開先の一覧を戻す）
       await restoreVehicle(v.slug, v.id)
-      await updateDoc(doc(db, VEHICLES, v.id), { archivedAt: deleteField(), status: 'draft', updatedAt: serverTimestamp() })
+      // 車両データが残っている時だけ戻す（別の画面の完全な削除が先に済んでいたら、戻さない）
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db, VEHICLES, v.id)
+        const snap = await tx.get(ref)
+        if (!snap.exists()) throw new Error('この車は完全に削除されています。')
+        tx.update(ref, { archivedAt: deleteField(), status: 'draft', updatedAt: serverTimestamp() })
+      })
     } catch (e) {
       setError(e instanceof Error ? e.message : '戻せませんでした')
     } finally {
@@ -38,7 +44,14 @@ export function ArchivedVehicles({ vehicles }: { vehicles: Vehicle[] }) {
     setError('')
     try {
       await purgeVehicle(v.slug, v.id)
-      await deleteDoc(doc(db, VEHICLES, v.id))
+      // 車両データは、まだ片付けたままの時だけ消す（別の画面で「戻す」が先に済んでいたら消さない）
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db, VEHICLES, v.id)
+        const snap = await tx.get(ref)
+        if (!snap.exists()) return
+        if (!snap.data().archivedAt) throw new Error('別の画面で「戻す」が済んでいたので、車両データは消していません。')
+        tx.delete(ref)
+      })
     } catch (e) {
       setError(e instanceof Error ? e.message : '完全な削除に失敗しました')
     } finally {

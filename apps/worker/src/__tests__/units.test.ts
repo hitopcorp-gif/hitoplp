@@ -42,6 +42,8 @@ describe('金額の表記', () => {
   it('読み上げ原稿のカタカナの金額も見つける', () => {
     expect(narrationHasMoney('ヨンヒャクキュウジュウキュウマンエンです')).toBe(true)
     expect(narrationHasMoney('車両本体はヨンヒャクロクジュウハチマンゴセン')).toBe(true)
+    expect(narrationHasMoney('車両本体はヨンヒャクロクジュウハチ マン ゴセン')).toBe(true)
+    expect(narrationHasMoney('価格は468・万')).toBe(true)
     expect(narrationHasMoney('ハイトップコーポレーション。マイ パッション イズ ワン コード。')).toBe(false)
   })
 
