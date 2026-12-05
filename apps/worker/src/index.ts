@@ -50,7 +50,7 @@ function falFailure(e: unknown): { error: string; status: 502 | 500 } {
   return { error, status: e instanceof FalError ? 502 : 500 }
 }
 
-app.post('/api/fal/:kind', requireStaff, async (c) => {
+app.post('/api/fal/:kind', requireWritesOn, requireStaff, async (c) => {
   const kind = c.req.param('kind')
   if (!isFalKind(kind)) return c.notFound()
   if (!c.env.FAL_KEY) return c.json({ error: 'fal.ai の鍵（FAL_KEY）が Worker に設定されていません' }, 500)
