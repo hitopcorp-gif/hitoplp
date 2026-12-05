@@ -6,7 +6,7 @@ import { autoCategories, detectMaker } from '../makers'
 import { hasMoney, narrationHasMoney, stripMoneyForSns } from '../money'
 import { CATEGORIES_KEY, writeCategories } from '../categories'
 import { LISTING_KEY, parseListing, updateListing } from '../listing'
-import { PRICING_KEY, savePricing } from '../pricing'
+import { effectivePrice, PRICING_KEY, savePricing, unexpiredAutoTax } from '../pricing'
 import { ConflictError, SLUG_MOVES_KEY } from '../r2-json'
 import { rewriteLp } from '../lp-rewrite'
 import { readFlags } from '../flags'
@@ -140,5 +140,23 @@ describe.skipIf(!migOut || !existsSync(migOut))('移行の下見の出力（§6-
       expect(r.publishedSpec, r.slug).toBeDefined()
       expect(r.listingVersion).toBe(1)
     }
+  })
+})
+
+describe('月をまたいだ総額（MONTHLY_FEES）', () => {
+  const r = row(WISH)
+  const p = pricing(r.vehicleId, { updatedAt: '2026-11-10T00:00:00.000Z', annualAutoTaxYen: 36000 })
+  const dec = Date.UTC(2026, 11, 6)
+  it('既定（off）は翌月も同じ総額で「{今の月}中に登録」', () => {
+    const e = effectivePrice(p, r, dec)
+    expect(e.kind === 'valid' && [e.totalYen, e.condition.includes('2026年12月中に登録')]).toEqual([599000, true])
+  })
+  it('on の時は自動車税の未経過分を今の月で計算し直す。年額が無い車はお問い合わせ', () => {
+    expect(unexpiredAutoTax(36000, 11)).toBe(12000)
+    expect(unexpiredAutoTax(36000, 12)).toBe(9000)
+    expect(unexpiredAutoTax(36000, 3)).toBe(0)
+    const e = effectivePrice(p, r, dec, true)
+    expect(e.kind === 'valid' && [e.totalYen, e.bodyYen, e.feesYen]).toEqual([596000, 499000, 97000])
+    expect(effectivePrice({ ...p, annualAutoTaxYen: undefined }, r, dec, true).kind).toBe('none')
   })
 })

@@ -25,6 +25,8 @@ ADMIN_WRITES = "on"
 SERVE_MODE = "full"
 # ヴィンテージの年式基準（この年以前）。社長が公開前に決める（案: 1989）
 VINTAGE_MAX_YEAR = "1989"
+# 月割りの費用（自動車税の未経過分）を支払総額に含めて毎月計算し直すか。off（既定）は同じ額で続く。社長が決める（§6-1）
+MONTHLY_FEES = "off"
 # 配信時の書き換えの中身を変えた日（sitemap の lastmod の下限）。この PR をマージする日に直す
 REWRITE_RELEASED_AT = "2026-12-06"
 

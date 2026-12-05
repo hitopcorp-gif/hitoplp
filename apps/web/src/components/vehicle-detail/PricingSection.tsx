@@ -4,6 +4,7 @@ import { AccordionSection } from '@/components/vehicle-detail/edit-primitives'
 import { CategoryControl } from '@/components/vehicle-detail/CategoryControl'
 import { getPricing, savePricing, type AdItems, type PricingInput } from '@/lib/stock-api'
 import { initialPricing, missingItems, yenFromInput, yenText } from '@/lib/pricing-form'
+import { specOf } from '@/lib/publish'
 import type { CarBasicInfo } from '@/types'
 
 // 価格欄（増える入力はここだけ）。「保存（サイトにすぐ反映）」の1ボタン。
@@ -32,14 +33,18 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
   const [version, setVersion] = useState(0)
   const [total, setTotal] = useState('')
   const [body, setBody] = useState('')
+  const [tax, setTax] = useState('')
+  const [monthlyFees, setMonthlyFees] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
 
   useEffect(() => {
     let alive = true
-    getPricing(slug).then((entry) => {
+    getPricing(slug).then(({ entry, monthlyFees: on }) => {
       if (!alive) return
+      setMonthlyFees(on)
+      setTax(entry?.annualAutoTaxYen ? String(entry.annualAutoTaxYen) : '')
       const init = initialPricing(entry, basicInfo)
       setForm(init)
       setVersion(entry?.version ?? 0)
@@ -59,8 +64,11 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
     )
   }
 
-  const current: PricingInput = { ...form, totalPriceYen: yenFromInput(total), bodyPriceYen: yenFromInput(body) }
-  const missing = missingItems(current)
+  const current: PricingInput = {
+    ...form, totalPriceYen: yenFromInput(total), bodyPriceYen: yenFromInput(body),
+    ...(monthlyFees ? { annualAutoTaxYen: yenFromInput(tax) } : {}),
+  }
+  const missing = missingItems(current, monthlyFees)
   const set = (patch: Partial<PricingInput>) => setForm({ ...form, ...patch })
   const setAd = (patch: Partial<AdItems>) => setForm({ ...form, adItems: { ...form.adItems, ...patch } })
 
@@ -69,7 +77,8 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
     setError('')
     setOk('')
     try {
-      const saved = await savePricing(slug, { ...current, vehicleId }, version, { year: basicInfo.year, hasRepairHistory: basicInfo.hasRepairHistory })
+      // 下書きでも、公開の時と同じ関数で基本情報から仕様を作って送る（初めて公開した時から価格が出る）
+      const saved = await savePricing(slug, { ...current, vehicleId }, version, specOf(basicInfo))
       setVersion(saved.version)
       setOk(published ? '保存しました。サイトの表示も新しくなりました。' : '保存しました。公開した時にサイトへ出ます。')
       onSaved()
@@ -104,6 +113,9 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
             </select>
             {monthMode === 'month' && <input type="month" className={input} value={form.registrationTiming} onChange={(e) => set({ registrationTiming: e.target.value })} />}
           </Field>
+          {monthlyFees && monthMode === 'current' && (
+            <Field title="自動車税の年額（円・月割りの未経過分を毎月計算します）"><input className={input} inputMode="numeric" value={tax} onChange={(e) => setTax(e.target.value)} placeholder="例 36,000" /></Field>
+          )}
           <Field title="登録地域"><input className={input} value={form.registrationRegion} onChange={(e) => set({ registrationRegion: e.target.value })} placeholder="例 福岡県内" /></Field>
           <Field title="納車条件"><input className={input} value={form.deliveryTerms} onChange={(e) => set({ deliveryTerms: e.target.value })} placeholder="例 店頭納車" /></Field>
           <Field title="初度登録年月"><input type="month" className={input} value={form.adItems.firstRegistration} onChange={(e) => setAd({ firstRegistration: e.target.value })} /></Field>

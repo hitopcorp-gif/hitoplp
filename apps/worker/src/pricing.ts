@@ -27,6 +27,8 @@ export type PricingEntry = {
   deliveryTerms: string
   isAsk: boolean
   adItems: AdItems
+  // 自動車税の年額（MONTHLY_FEES=on の時だけ使う。支払総額に含めた未経過分を月ごとに計算し直す）
+  annualAutoTaxYen?: number | null
   pricedSpec?: { year: number; hasRepairHistory: boolean } // 価格を保存した時の年式・修復歴
   version: number
   updatedAt: string
@@ -71,6 +73,7 @@ export function parsePricingInput(body: unknown): PricingInput | string {
   }
   if (!isText(b.registrationRegion, 60) || !isText(b.deliveryTerms, 120)) return 'registrationRegion/deliveryTerms'
   if (typeof b.isAsk !== 'boolean') return 'isAsk must be boolean'
+  if (b.annualAutoTaxYen !== undefined && !isYen(b.annualAutoTaxYen)) return 'annualAutoTaxYen must be a positive integer or null'
   const adItems = parseAdItems(b.adItems)
   if (typeof adItems === 'string') return adItems
   return {
@@ -82,6 +85,7 @@ export function parsePricingInput(body: unknown): PricingInput | string {
     deliveryTerms: b.deliveryTerms.trim(),
     isAsk: b.isAsk,
     adItems,
+    ...(typeof b.annualAutoTaxYen === 'number' ? { annualAutoTaxYen: b.annualAutoTaxYen } : {}),
   }
 }
 
@@ -148,8 +152,15 @@ export function adItemsComplete(a: AdItems): boolean {
     && a.color.trim() !== '' && /^[A-Za-z0-9]{3,}$/.test(a.chassisLast3.trim())
 }
 
-// 配信時に価格を決める。nowMs は呼び出し側が渡す（月の判定は日本時間）
-export function effectivePrice(entry: PricingEntry | undefined, row: ListingRow, nowMs: number): EffectivePrice {
+// 自動車税の未経過分（登録した月の翌月から3月まで。月割り・円未満切り捨て）
+export function unexpiredAutoTax(annualYen: number, month: number): number {
+  const remaining = month <= 3 ? 3 - month : 15 - month
+  return Math.floor((annualYen * remaining) / 12)
+}
+
+// 配信時に価格を決める。nowMs は呼び出し側が渡す（月の判定は日本時間）。
+// monthlyFees（MONTHLY_FEES=on）の時、「当月登録」の総額は保存した月の未経過分を今の月の値に入れ替えて出す
+export function effectivePrice(entry: PricingEntry | undefined, row: ListingRow, nowMs: number, monthlyFees = false): EffectivePrice {
   if (!entry) return { kind: 'none', reason: 'no-pricing' }
   if (entry.vehicleId !== row.vehicleId) return { kind: 'none', reason: 'other-vehicle' }
   if (entry.isAsk) return { kind: 'ask', reason: 'ask' }
@@ -165,15 +176,23 @@ export function effectivePrice(entry: PricingEntry | undefined, row: ListingRow,
   const now = jstParts(nowMs)
   const thisMonth = `${now.year}-${String(now.month).padStart(2, '0')}`
   let timing: string
+  let totalYen = total
   if (entry.registrationTiming === 'current') {
     timing = `${now.year}年${now.month}月中に登録`
+    if (monthlyFees) {
+      const tax = entry.annualAutoTaxYen
+      const saved = Date.parse(entry.updatedAt)
+      if (!tax || Number.isNaN(saved)) return { kind: 'none', reason: 'monthly-fee-unknown' }
+      totalYen = total - unexpiredAutoTax(tax, jstParts(saved).month) + unexpiredAutoTax(tax, now.month)
+      if (totalYen < body) return { kind: 'none', reason: 'monthly-fee-unknown' }
+    }
   } else {
     if (entry.registrationTiming < thisMonth) return { kind: 'none', reason: 'expired' }
     const [y, m] = entry.registrationTiming.split('-')
     timing = `${y}年${Number(m)}月中に登録`
   }
   const condition = `税込。保険料・税金・登録費用等を含む。${timing}・${entry.registrationRegion}登録・${entry.deliveryTerms}の場合`
-  return { kind: 'valid', totalYen: total, bodyYen: body, feesYen: total - body, condition, adItems: entry.adItems }
+  return { kind: 'valid', totalYen, bodyYen: body, feesYen: totalYen - body, condition, adItems: entry.adItems }
 }
 
 // 価格を止めた理由のうち、管理画面に1行出すもの

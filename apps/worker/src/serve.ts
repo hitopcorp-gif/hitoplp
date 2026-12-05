@@ -60,7 +60,7 @@ export async function renderDetail(env: Env, slug: string, now: number, flags: F
     return { kind: 'unavailable' }
   }
   const [pricing, cats] = await Promise.all([readPricingSafe(env.IMAGES), readCategoriesSafe(env.IMAGES)])
-  const price = effectivePrice(pricing?.bySlug[slug], row, now)
+  const price = effectivePrice(pricing?.bySlug[slug], row, now, flags.monthlyFees)
   const html = rewriteLp(await obj.text(), {
     row, price, flags, categoryUrl: categoryUrlFor(cats, slug), year: jstParts(now).year,
   })

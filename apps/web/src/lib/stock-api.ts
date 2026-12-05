@@ -88,20 +88,21 @@ export type PricingInput = {
   deliveryTerms: string
   isAsk: boolean
   adItems: AdItems
+  annualAutoTaxYen?: number | null // 自動車税の年額（MONTHLY_FEES=on の時だけ使う）
 }
 
 export type PricingEntry = PricingInput & { vehicleId: string; version: number; updatedAt: string }
 
-export async function getPricing(slug: string): Promise<PricingEntry | null> {
-  const r = await json<{ pricing: PricingEntry | null }>(await apiFetch(`/api/pricing/${encodeURIComponent(slug)}`), '価格を読めませんでした')
-  return r.pricing
+export async function getPricing(slug: string): Promise<{ entry: PricingEntry | null; monthlyFees: boolean }> {
+  const r = await json<{ pricing: PricingEntry | null; monthlyFees?: boolean }>(await apiFetch(`/api/pricing/${encodeURIComponent(slug)}`), '価格を読めませんでした')
+  return { entry: r.pricing, monthlyFees: r.monthlyFees === true }
 }
 
 export async function savePricing(
   slug: string,
   input: PricingInput & { vehicleId: string },
   expectedVersion: number,
-  currentSpec: { year: number; hasRepairHistory: boolean },
+  currentSpec: PublishedSpec, // 公開の時と同じ関数（specOf）で基本情報から作る
 ): Promise<PricingEntry> {
   const r = await json<{ pricing: PricingEntry }>(
     await send(`/api/pricing/${encodeURIComponent(slug)}`, 'PUT', { ...input, expectedVersion, currentSpec }),

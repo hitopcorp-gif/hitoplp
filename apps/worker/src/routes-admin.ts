@@ -115,7 +115,8 @@ adminRoutes.get('/api/pricing/:slug', requireStaff, async (c) => {
   if (badSlug(slug)) return c.json({ error: 'bad slug' }, 400)
   try {
     const entry = (await readPricing(c.env.IMAGES)).doc.bySlug[slug]
-    return c.json(entry ? { pricing: entry } : { pricing: null, version: 0 })
+    const monthlyFees = readFlags(c.env).monthlyFees // on の時だけ、価格欄に自動車税の年額の欄を出す
+    return c.json(entry ? { pricing: entry, monthlyFees } : { pricing: null, version: 0, monthlyFees })
   } catch (e) {
     return failure(c, e)
   }
