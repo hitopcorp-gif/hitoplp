@@ -47,7 +47,8 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
       // 状態の正は一覧。前の操作が「公開先は済んだが Firestore の保存だけ失敗」で終わっていても、
       // ボタンは一覧の状態で動くように画面を合わせ、Firestore も直しておく
       // 一覧では片付け済みなのに車両データに印が無い（片付けの途中で保存だけ失敗した）時は、印を付け直す
-      if (mine && s.status === 'archived' && vehicleId && !archivedRef.current) {
+      // （直前にもう一度読み、社長の「戻す」と重なった時は付けない）
+      if (mine && s.status === 'archived' && vehicleId && !archivedRef.current && (await getListingState(slug)).status === 'archived') {
         await updateDoc(doc(db, VEHICLES, vehicleId), { archivedAt: serverTimestamp(), updatedAt: serverTimestamp() }).catch((e: unknown) => {
           console.warn('archive repair failed:', message(e, ''))
         })

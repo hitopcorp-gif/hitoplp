@@ -1,6 +1,6 @@
 import { audioScript, audioStandalone, consultHtml, ctaHtml, footerHtml, navHtml, priceHtml, soldGuideHtml } from './lp-parts'
 import { FULL_CSS, PRICE_CSS } from './lp-style'
-import { dropMoneySentences, replaceMoneyInBody } from './money'
+import { dropMoneySentences, replaceExplicitMoney, replaceMoneyInBody } from './money'
 import { detectMaker } from './makers'
 import { canonicalFor, esc, jsonForScript, SITE } from './site'
 import type { EffectivePrice } from './pricing'
@@ -159,10 +159,10 @@ export function rewriteLp(raw: string, ctx: RewriteContext): string {
   // 構造化データと価格欄は目印に置き換えてから、本文の金額を外す
   html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '<!--HX-LD-->')
   html = html.replace(/<div class="price-blk[^"]*">[\s\S]*?<\/div>/, '<!--HX-PRICE-->')
-  // 仕様欄（走行距離「3万5000」など）は金額として外さない。価格の欄だけは外す
+  // 仕様欄は「¥」「円」付きの金額だけを外す（単位の無い走行距離「3万5000」は残す）。価格の欄は全部の判定で外す
   const kept: string[] = []
-  html = html.replace(/<span class="sp-k[^"]*">([\s\S]*?)<\/span><span class="sp-v">[\s\S]*?<\/span>/g, (m, k: string) =>
-    (/価格|総額|円/.test(k) ? m : `<!--HX-SP${kept.push(m) - 1}-->`))
+  html = html.replace(/(<span class="sp-k[^"]*">([\s\S]*?)<\/span><span class="sp-v">)([\s\S]*?)(<\/span>)/g, (m, open: string, k: string, v: string, close: string) =>
+    (/価格|総額|円/.test(k) ? m : `<!--HX-SP${kept.push(open + replaceExplicitMoney(v) + close) - 1}-->`))
   html = replaceMoneyInBody(html)
   html = html.replace(/<!--HX-SP(\d+)-->/g, (_, i: string) => kept[Number(i)])
   html = html.replace('<!--HX-LD-->', jsonLd(ctx, names, description, image))

@@ -35,6 +35,7 @@ export type ListingRow = {
   audioKey?: string
   publishedSpec?: PublishedSpec
   statusChangedAt?: string
+  purging?: string // 完全な削除の途中の印（"{開始時刻ISO} {乱数}"。purge.ts だけが付け外しする）
   updatedAt?: string
 }
 
@@ -100,6 +101,7 @@ function parseRow(v: unknown): ListingRow {
     ...(typeof r.audioKey === 'string' ? { audioKey: r.audioKey } : {}),
     ...(publishedSpec ? { publishedSpec } : {}),
     ...(typeof r.statusChangedAt === 'string' ? { statusChangedAt: r.statusChangedAt } : {}),
+    ...(typeof r.purging === 'string' && r.purging.length <= 100 ? { purging: r.purging } : {}),
     ...(typeof r.updatedAt === 'string' ? { updatedAt: r.updatedAt } : {}),
   }
 }
@@ -128,6 +130,7 @@ export async function readListing(bucket: R2Bucket): Promise<ReadResult<ListingD
 
 export const OTHER_VEHICLE_MESSAGE = 'このURLは別の車が使っています。'
 export const ARCHIVED_MESSAGE = 'この車は片付け済みです。社長の画面で「戻す」を押してから操作してください。'
+export const PURGING_MESSAGE = 'この車は完全な削除の途中です。少し待ってから画面を読み直してください。'
 export const STALE_MESSAGE = '他の画面で公開状態が変わりました。読み直してください。'
 
 export type ListingChange = {
@@ -167,6 +170,8 @@ export function applyListingChange(doc: ListingDoc, ch: ListingChange, nowIso: s
   if (previous && previous.vehicleId !== ch.vehicleId) throw new ConflictError(OTHER_VEHICLE_MESSAGE)
   const currentVersion = previous?.listingVersion ?? 0
   if (ch.expectedVersion !== currentVersion) throw new ConflictError(STALE_MESSAGE)
+  // 完全な削除の途中の車は、何も変えない
+  if (previous?.purging) throw new ConflictError(PURGING_MESSAGE)
   // 片付けた車は、社長が「戻す」まで公開・売約・下書きにできない（片付けのやり直しだけ通す）
   if (previous?.status === 'archived' && ch.status !== 'archived') throw new ConflictError(ARCHIVED_MESSAGE)
 
@@ -249,6 +254,7 @@ export async function restoreArchivedRow(bucket: R2Bucket, slug: string, vehicle
     mustExist: true,
     mutate: (doc) => {
       const row = doc.rows.find((r) => r.slug === slug)
+      if (row?.purging) throw new ConflictError(PURGING_MESSAGE)
       if (!row || row.vehicleId !== vehicleId || row.status !== 'archived') return { doc, result: row?.vehicleId === vehicleId ? row.listingVersion : 0, write: false }
       const next = { ...row, status: 'draft' as const, listingVersion: row.listingVersion + 1, statusChangedAt: nowIso, updatedAt: nowIso }
       return { doc: { ...doc, rows: doc.rows.map((r) => (r.slug === slug ? next : r)) }, result: next.listingVersion }

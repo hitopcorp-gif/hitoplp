@@ -1,16 +1,21 @@
 import { casUpdate, ConflictError } from './r2-json'
-import { emptyListing, LISTING_KEY, parseListing, type ListingRow } from './listing'
+import { emptyListing, LISTING_KEY, parseListing, PURGING_MESSAGE, type ListingRow } from './listing'
+import { isoFromMs } from './jst'
 import { removePricing } from './pricing'
 import { removeCategories } from './categories'
 
 // ── 完全な削除（社長だけ。片付けた車だけ）──
-// 順番: ①一覧の行をこの車の「片付けた」行で押さえる → ②本文・音声・価格・分類を消す → ③最後に行を外す。
+// 順番: ①一覧の行に「削除の途中」の印を付けて押さえる → ②本文・音声・価格・分類を消す → ③最後に行を外す。
 // 消している間も行が残るので、同じURLで別の車が公開しようとしても「別の車が使っています」で断られる。
 
 const NOT_ARCHIVED = '完全な削除は、片付けた車だけにできます。'
 
-// ① 行が無ければ本文の無い「片付けた」行を書く。この車の片付けた行ならそのまま。別の車の行なら 'other'
-async function holdForPurge(bucket: R2Bucket, slug: string, vehicleId: string, nowIso: string): Promise<'mine' | 'other'> {
+// 途中で止まった削除（印が付いたまま）は、この時間を過ぎたら社長がやり直せる
+const STALE_PURGE_MS = 10 * 60 * 1000
+
+// ① 行に「削除の途中」の印を付けて押さえる（行が無ければ印つきの片付けた行を書く）。
+//    印がある間は、戻す・公開・別の完全な削除が断られる。別の車の行なら 'other'（何も書かない）
+async function holdForPurge(bucket: R2Bucket, slug: string, vehicleId: string, token: string, nowMs: number): Promise<'mine' | 'other'> {
   return casUpdate(bucket, {
     key: LISTING_KEY,
     parse: parseListing,
@@ -21,18 +26,22 @@ async function holdForPurge(bucket: R2Bucket, slug: string, vehicleId: string, n
       const row = doc.rows.find((r) => r.slug === slug)
       if (row && row.vehicleId !== vehicleId) return { doc, result: 'other' as const, write: false }
       if (row && row.status !== 'archived') throw new ConflictError(NOT_ARCHIVED)
-      if (row) return { doc, result: 'mine' as const, write: false }
-      const hold: ListingRow = {
-        slug, vehicleId, status: 'archived', listingVersion: 1, htmlKey: '', name: '', nameJa: '', year: 0, heroUrl: '',
-        statusChangedAt: nowIso, updatedAt: nowIso,
+      if (row?.purging) {
+        const started = Date.parse(row.purging.split(' ')[0])
+        if (!Number.isNaN(started) && nowMs - started < STALE_PURGE_MS) throw new ConflictError(PURGING_MESSAGE)
       }
-      return { doc: { ...doc, rows: [hold, ...doc.rows] }, result: 'mine' as const }
+      const iso = token.split(' ')[0]
+      const held: ListingRow = row
+        ? { ...row, purging: token }
+        : { slug, vehicleId, status: 'archived', listingVersion: 1, htmlKey: '', name: '', nameJa: '', year: 0, heroUrl: '', statusChangedAt: iso, updatedAt: iso, purging: token }
+      const rows = row ? doc.rows.map((r) => (r.slug === slug ? held : r)) : [held, ...doc.rows]
+      return { doc: { ...doc, rows }, result: 'mine' as const }
     },
   })
 }
 
-// ③ この車の片付けた行だけを外す
-async function removeArchivedRow(bucket: R2Bucket, slug: string, vehicleId: string): Promise<void> {
+// ③ 自分が付けた印の行だけを外す（印が違えば、別の削除がやり直したので触らない）
+async function removeHeldRow(bucket: R2Bucket, slug: string, token: string): Promise<void> {
   await casUpdate(bucket, {
     key: LISTING_KEY,
     parse: parseListing,
@@ -40,8 +49,7 @@ async function removeArchivedRow(bucket: R2Bucket, slug: string, vehicleId: stri
     guardSlug: slug,
     mutate: (doc) => {
       const row = doc.rows.find((r) => r.slug === slug)
-      if (!row || row.vehicleId !== vehicleId) return { doc, result: null, write: false }
-      if (row.status !== 'archived') throw new ConflictError(NOT_ARCHIVED)
+      if (!row || row.purging !== token) return { doc, result: null, write: false }
       return { doc: { ...doc, rows: doc.rows.filter((r) => r.slug !== slug) }, result: null }
     },
   })
@@ -57,14 +65,15 @@ async function removePrefix(bucket: R2Bucket, prefix: string) {
 }
 
 // 同じURLの行が別の車のものなら、URLの下の本文・音声には触らず、この車の価格・分類だけを消す（filesKept: true）
-export async function purgeVehicle(bucket: R2Bucket, slug: string, vehicleId: string, nowIso: string): Promise<{ filesKept: boolean }> {
-  const held = await holdForPurge(bucket, slug, vehicleId, nowIso)
+export async function purgeVehicle(bucket: R2Bucket, slug: string, vehicleId: string, nowMs: number): Promise<{ filesKept: boolean }> {
+  const token = `${isoFromMs(nowMs)} ${crypto.randomUUID()}`
+  const held = await holdForPurge(bucket, slug, vehicleId, token, nowMs)
   await removePricing(bucket, slug, vehicleId)
   await removeCategories(bucket, slug, vehicleId)
   if (held === 'other') return { filesKept: true }
   await removePrefix(bucket, `lp/${slug}/`)
   await removePrefix(bucket, `audio/${slug}/`)
   await bucket.delete([`lp/${slug}.html`, `audio/${slug}.mp3`, `audio/${slug}-reel.mp3`])
-  await removeArchivedRow(bucket, slug, vehicleId)
+  await removeHeldRow(bucket, slug, token)
   return { filesKept: false }
 }

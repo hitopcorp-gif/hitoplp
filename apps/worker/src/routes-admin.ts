@@ -241,7 +241,7 @@ adminRoutes.delete('/api/admin/vehicle/:slug', requireWritesOn, requireOwner, as
   try {
     const vehicleId = c.req.query('vehicleId') ?? ''
     if (!vehicleId) return c.json({ error: 'vehicleId required' }, 400)
-    const { filesKept } = await purgeVehicle(bucket, slug, vehicleId, isoFromMs(nowMs()))
+    const { filesKept } = await purgeVehicle(bucket, slug, vehicleId, nowMs())
     return c.json({ ok: true, vehicleId, filesKept })
   } catch (e) {
     return failure(c, e)
