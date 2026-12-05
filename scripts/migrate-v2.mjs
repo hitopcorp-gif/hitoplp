@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+// §6-2 ④b〜④c の移行（社長の確認のあと、切替の日に社長 Mac で1回だけ動かす）。
+//   node --experimental-strip-types scripts/migrate-v2.mjs --backup <④の控えのフォルダ> --mapping <対応表.json> [--out <出力先>] [--apply]
+// 既定は「下見」: 手元の出力先にファイルを作り、何を書くかと SHA-256 を表にするだけ（R2・Firestore には書かない）。
+// --apply の時だけ、wrangler で R2 に書き（lp/{slug}/0-{乱数}.html と lp/v2/index.json）、
+// 書いた本文を読み戻して控えと SHA-256 が同じことを確かめ（④c）、Firestore の vehicles を vehiclesV2 に写す。
+// 旧 lp/index.json・lp/{slug}.html・vehicles は読むだけで、書き換えない。新しい鍵は作らない
+// （Firestore は社長の gcloud のログインで取った一時的なアクセストークンを使う: FIRESTORE_TOKEN か `gcloud auth print-access-token`）。
+//
+// 控えのフォルダ: lp/index.json と lp/{slug}.html（④で R2 から写したもの）
+// 対応表（社長か担当が確かめたもの）: { "<slug>": { "vehicleId": "<vehiclesV2 の文書ID>", "sourceVehicleId": "<在庫管理の車両ID>", "firestoreDocId": "<vehicles の文書ID>" } }
+//   vehicleId を省くと firestoreDocId（無ければスラッグ）をそのまま使う。
+
+import { createHash, randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { specFromHtml } from '../apps/worker/src/spec-from-html.ts'
+import { narrationHasMoney } from '../apps/worker/src/money.ts'
+
+const BUCKET = 'hitoplp-images'
+const PROJECT = process.env.FIREBASE_PROJECT_ID ?? 'hitoplp'
+const args = process.argv.slice(2)
+const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
+const apply = args.includes('--apply')
+const backup = opt('--backup')
+const mappingPath = opt('--mapping')
+const out = opt('--out') ?? join(process.cwd(), 'migrate-v2-out')
+if (!backup || !mappingPath) {
+  console.error('使い方: --backup <控えのフォルダ> --mapping <対応表.json> [--out <出力先>] [--apply]')
+  process.exit(2)
+}
+
+const sha = (buf) => createHash('sha256').update(buf).digest('hex')
+const rand = () => randomBytes(6).toString('hex')
+const SLUG = /^[a-z0-9-]{1,200}$/ // Worker と同じ（壊れたスラッグ -se-4wd-… も §6-8 の付け替えまでは今の URL で載せる）
+const nowIso = new Date(Date.now()).toISOString() // UTC で記録する
+
+const oldIndex = JSON.parse(readFileSync(join(backup, 'lp', 'index.json'), 'utf8'))
+const mapping = JSON.parse(readFileSync(mappingPath, 'utf8'))
+if (!Array.isArray(oldIndex)) throw new Error('lp/index.json が配列ではありません')
+
+// Firestore の vehicles（音声の原稿の確かめと vehiclesV2 への写しに使う）。下見でも読むだけ
+async function firestore(method, path, body) {
+  const token = process.env.FIRESTORE_TOKEN ?? execFileSync('gcloud', ['auth', 'print-access-token'], { encoding: 'utf8' }).trim()
+  const res = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/${path}`, {
+    method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
+  })
+  if (!res.ok) throw new Error(`Firestore ${method} ${path}: ${res.status} ${await res.text()}`)
+  return res.json()
+}
+
+async function readVehicles() {
+  const docs = []
+  let pageToken = ''
+  do {
+    const page = await firestore('GET', `vehicles?pageSize=300${pageToken ? `&pageToken=${pageToken}` : ''}`)
+    docs.push(...(page.documents ?? []))
+    pageToken = page.nextPageToken ?? ''
+  } while (pageToken)
+  return new Map(docs.map((d) => [d.name.split('/').pop(), d]))
+}
+
+const vehicles = args.includes('--no-firestore') ? new Map() : await readVehicles()
+const rows = []
+const report = ['| slug | 状態 | vehicleId | 本文 SHA-256 | 仕様欄 | 音声 |', '|---|---|---|---|---|---|']
+const files = []
+const problems = []
+
+for (const e of oldIndex) {
+  const slug = e?.slug
+  if (typeof slug !== 'string' || !SLUG.test(slug)) { problems.push(`スラッグの形が違う: ${JSON.stringify(slug)}`); continue }
+  if (e.status !== 'published' && e.status !== 'sold') { problems.push(`${slug}: 状態が published/sold ではない（${e.status}）`); continue }
+  const m = mapping[slug]
+  if (!m) { problems.push(`${slug}: 対応表に無い`); continue }
+  const vehicleId = m.vehicleId ?? m.firestoreDocId ?? slug
+  const htmlPath = join(backup, 'lp', `${slug}.html`)
+  if (!existsSync(htmlPath)) { problems.push(`${slug}: 控えに本文が無い`); continue }
+  const html = readFileSync(htmlPath)
+  const htmlKey = `lp/${slug}/0-${rand()}.html`
+  const spec = specFromHtml(html.toString('utf8'))
+  const doc = vehicles.get(m.firestoreDocId ?? slug)
+  const narration = doc?.fields?.generatedContent?.mapValue?.fields?.narrationText?.stringValue ?? ''
+  // 旧い音声（audio/{slug}.mp3）は、原稿に金額が無いと確かめられた車だけ公開側に付ける
+  const audioKey = narration && !narrationHasMoney(narration) && doc?.fields?.audioUrl?.stringValue ? `audio/${slug}.mp3` : undefined
+  rows.push({
+    slug, vehicleId, status: e.status, listingVersion: 1, htmlKey,
+    name: String(e.name ?? ''), nameJa: String(e.nameJa ?? ''), year: Number(e.year) || 0, heroUrl: String(e.heroUrl ?? ''),
+    ...(audioKey ? { audioKey } : {}), ...(spec ? { publishedSpec: spec } : {}),
+  })
+  files.push({ key: htmlKey, body: html, sha: sha(html) })
+  report.push(`| ${slug} | ${e.status} | ${vehicleId} | ${sha(html).slice(0, 16)}… | ${spec ? 'OK' : '読めない（再公開まで価格なし）'} | ${audioKey ? '付ける' : 'なし'} |`)
+}
+
+const ids = rows.map((r) => r.vehicleId)
+if (new Set(ids).size !== ids.length) problems.push('対応表で同じ vehicleId が2つの車に付いている')
+const listing = { version: 1, rows, migrationEpoch: 1 }
+files.push({ key: 'lp/v2/index.json', body: Buffer.from(JSON.stringify(listing)), sha: '' })
+
+for (const f of files) {
+  const p = join(out, f.key)
+  mkdirSync(dirname(p), { recursive: true })
+  writeFileSync(p, f.body)
+}
+writeFileSync(join(out, 'report.md'), [...report, '', ...(problems.length ? ['## 止まった理由', ...problems.map((p) => `- ${p}`)] : [])].join('\n'))
+console.info(report.join('\n'))
+if (problems.length) {
+  console.error(`\n直してから動かしてください:\n${problems.map((p) => `- ${p}`).join('\n')}`)
+  process.exit(1)
+}
+if (!apply) {
+  console.info(`\n下見だけ（R2・Firestore には書いていません）。出力: ${out}`)
+  process.exit(0)
+}
+
+// ── ここから本番に書く（--apply）──
+const wrangler = (...a) => execFileSync('npx', ['wrangler', 'r2', 'object', ...a, '--remote'], { cwd: join(import.meta.dirname, '..', 'apps', 'worker'), stdio: ['ignore', 'pipe', 'inherit'] })
+for (const f of files) {
+  const type = f.key.endsWith('.json') ? 'application/json' : 'text/html; charset=utf-8'
+  wrangler('put', `${BUCKET}/${f.key}`, '--file', join(out, f.key), '--content-type', type)
+}
+// ④c: 書いた本文を読み戻して控えと同じか
+for (const f of files.filter((x) => x.sha)) {
+  const back = join(out, 'readback', f.key)
+  mkdirSync(dirname(back), { recursive: true })
+  wrangler('get', `${BUCKET}/${f.key}`, '--file', back)
+  if (sha(readFileSync(back)) !== f.sha) throw new Error(`SHA-256 が控えと違う: ${f.key}`)
+}
+console.info('R2: 本文と新しい一覧を書き、全ての本文の SHA-256 が控えと同じことを確かめました')
+
+// vehicles → vehiclesV2（文書IDは vehicleId。sourceVehicleId を足す。旧 vehicles は書き換えない）
+for (const [slug, m] of Object.entries(mapping)) {
+  const src = vehicles.get(m.firestoreDocId ?? slug)
+  if (!src) { console.warn(`Firestore に車両データが無い: ${slug}`); continue }
+  const vehicleId = m.vehicleId ?? m.firestoreDocId ?? slug
+  const fields = { ...src.fields, ...(m.sourceVehicleId ? { sourceVehicleId: { stringValue: String(m.sourceVehicleId) } } : {}) }
+  await firestore('PATCH', `vehiclesV2/${encodeURIComponent(vehicleId)}`, { fields })
+}
+console.info(`Firestore: vehiclesV2 に写しました（${nowIso}）`)

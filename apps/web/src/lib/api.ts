@@ -37,24 +37,3 @@ export async function uploadObject(
   const data = await res.json() as { key: string; url: string }
   return { key: data.key, url: `${API_BASE}${data.url}` }
 }
-
-export interface LpIndexEntry {
-  slug: string
-  name: string
-  nameJa: string
-  year: number
-  price: string
-  heroUrl: string
-  status: 'published' | 'sold'
-}
-
-// 公開一覧（lp/index.json）への追加・差し替え（entry）と取り外し（null）。
-// 読み直しと書き込みは Worker が行うので、同時に公開しても他の車が一覧から落ちない。
-export async function updateLpIndex(slug: string, entry: LpIndexEntry | null): Promise<void> {
-  const res = await apiFetch('/api/lp-index', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ slug, entry }),
-  })
-  if (!res.ok) throw new Error(await failMessage(res, '公開一覧の更新に失敗'))
-}

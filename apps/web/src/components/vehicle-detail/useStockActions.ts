@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
-import { getListingState, synthesizeAudio } from '@/lib/stock-api'
+import { audioKeyFrom, getListingState, synthesizeAudio } from '@/lib/stock-api'
 import { listVehicle, unlistVehicle } from '@/lib/publish'
 import type { CarBasicInfo, CarPhoto, GeneratedContent, Vehicle } from '@/types'
 
@@ -102,7 +102,8 @@ export function useStockActions({ id, vehicle, setVehicle, latest, hasEdits, sav
     if (!content) throw new Error('コンテンツがまだ生成されていません')
     const withAudio = status === 'published' ? await ensureAudio(v, content) : v
     const r = await listVehicle(
-      { vehicle: withAudio, content, status, expectedVersion: listingVersion ?? 0, audioKey: withAudio.audioKey },
+      // /lp-publish で作った音声は住所しか持たないので、そこから鍵を取る（使ってよいかは Worker が確かめる）
+      { vehicle: withAudio, content, status, expectedVersion: listingVersion ?? 0, audioKey: withAudio.audioKey ?? audioKeyFrom(withAudio.audioUrl ?? '') ?? undefined },
       setPublishPhase,
     )
     setListingVersion(r.listingVersion)

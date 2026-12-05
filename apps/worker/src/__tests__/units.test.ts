@@ -5,13 +5,14 @@ import { describe, expect, it } from 'vitest'
 import { autoCategories, detectMaker } from '../makers'
 import { hasMoney, narrationHasMoney, stripMoneyForSns } from '../money'
 import { CATEGORIES_KEY, writeCategories } from '../categories'
-import { LISTING_KEY, updateListing } from '../listing'
+import { LISTING_KEY, parseListing, updateListing } from '../listing'
 import { PRICING_KEY, savePricing } from '../pricing'
 import { ConflictError, SLUG_MOVES_KEY } from '../r2-json'
 import { rewriteLp } from '../lp-rewrite'
 import { readFlags } from '../flags'
 import { FakeR2Bucket } from './helpers'
-import { moneyIn, pricing, row, spec } from './seed'
+import { fixture, moneyIn, pricing, row, spec, TUNDRA, WISH, XM } from './seed'
+import { specFromHtml } from '../spec-from-html'
 
 describe('メーカー表（B4）と自動の振り分け（B8）', () => {
   it('正式名に正す。表に無ければ出さない', () => {
@@ -114,5 +115,30 @@ describe.skipIf(!dir || !existsSync(dir))('既存23件の配信結果（V2）', 
       }
     }
     console.info(['| slug | 状態 | title | h1 | 相談／売約の案内 |', '|---|---|---|---|---|', ...table].join('\n'))
+  })
+})
+
+describe('移行: 本文の仕様欄から publishedSpec を読む（§6-2 ④b）', () => {
+  it('既存ページの仕様欄と同じ値になり、欠けがあれば null', () => {
+    expect(specFromHtml(fixture(WISH))).toEqual({
+      name: 'Toyota Wish 1.8S', year: 2009, mileage: '6.5万km', shaken: '車検整備付', hasRepairHistory: false,
+      transmission: 'AT', drive: 'FWD', engine: '1.8L 直列4気筒',
+    })
+    for (const slug of [TUNDRA, XM]) expect(specFromHtml(fixture(slug))?.year, slug).toBeGreaterThan(1900)
+    expect(specFromHtml(fixture(WISH).replace(/<span class="sp-k sans">修復歴<\/span><span class="sp-v">なし<\/span>/, ''))).toBeNull()
+  })
+})
+
+// 移行スクリプトの下見の出力（MIGRATE_OUT で渡した時だけ）を、新しい Worker がそのまま読めるか
+const migOut = process.env.MIGRATE_OUT ?? ''
+describe.skipIf(!migOut || !existsSync(migOut))('移行の下見の出力（§6-2 ④b）', () => {
+  it('新しい一覧として読め、全ての行の本文が出力にあり、仕様欄が入っている', () => {
+    const doc = parseListing(JSON.parse(readFileSync(join(migOut, 'lp/v2/index.json'), 'utf8')))
+    expect(doc.rows.length).toBe(23)
+    for (const r of doc.rows) {
+      expect(existsSync(join(migOut, r.htmlKey)), r.slug).toBe(true)
+      expect(r.publishedSpec, r.slug).toBeDefined()
+      expect(r.listingVersion).toBe(1)
+    }
   })
 })

@@ -242,7 +242,7 @@ generateRoutes.post('/api/admin/lp/create', requireWritesOn, requireAdmin, async
       if (audio) {
         const saved = await saveAudio(c.env, body.slug, 'lp', content.narrationText, audio, nowMs())
         audioKey = saved.audioKey
-        audioUrl = `${SITE.apiOrigin}/api/image/${saved.audioKey}`
+        audioUrl = `${SITE.apiOrigin}/api/admin/audio/${saved.audioKey}` // 試聴は担当者用の窓口（公開側は一覧の audioKey で配る）
         if (!(await isPublishableAudio(c.env.IMAGES, body.slug, saved.audioKey))) audioKey = null
       }
     }
