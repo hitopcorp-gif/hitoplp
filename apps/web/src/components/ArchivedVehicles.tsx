@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { deleteDoc, deleteField, doc, serverTimestamp, updateDoc } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
-import { isOwner, purgeVehicle } from '@/lib/stock-api'
+import { isOwner, purgeVehicle, restoreVehicle } from '@/lib/stock-api'
 import { Button } from '@/components/ui/button'
 import type { Vehicle } from '@/types'
 
@@ -22,7 +22,8 @@ export function ArchivedVehicles({ vehicles }: { vehicles: Vehicle[] }) {
     setBusy(v.id)
     setError('')
     try {
-      // 公開ページは片付けたまま。戻した車は下書きになり、公開ボタンでまた出せる
+      // 公開ページは片付けたまま。戻した車は下書きになり、公開ボタンでまた出せる（先に公開先の一覧を戻す）
+      await restoreVehicle(v.slug, v.id)
       await updateDoc(doc(db, VEHICLES, v.id), { archivedAt: deleteField(), status: 'draft', updatedAt: serverTimestamp() })
     } catch (e) {
       setError(e instanceof Error ? e.message : '戻せませんでした')

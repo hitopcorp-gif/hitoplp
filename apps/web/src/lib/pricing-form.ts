@@ -42,8 +42,11 @@ export function initialPricing(entry: PricingEntry | null, basic: CarBasicInfo):
 }
 
 // まだ入っていない項目の名前（空ならサイトに価格が出る）
-// Worker（pricing.ts の WARRANTY_TERM・hasSpecClass）と同じ条件
-const WARRANTY_TERM = /[0-9０-９一二三四五六七八九十百千]\s?(?:年|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|日|週間|km|ｋｍ|Km|KM|キロ|マイル)|無制限/
+// Worker（pricing.ts の warrantyComplete・hasSpecClass）と同じ条件。直す時は両方を直す
+// 保証「あり」の内容には、保証期間と保証走行距離の両方が要る（距離は「無制限」でもよい）。「半年」も期間
+const WARRANTY_PERIOD = /[0-9０-９一二三四五六七八九十百千]\s?(?:年|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|日|週間)|半年/
+const WARRANTY_DISTANCE = /[0-9０-９一二三四五六七八九十百千]\s?(?:km|ｋｍ|Km|KM|キロ|マイル)|無制限/
+const warrantyComplete = (detail: string) => WARRANTY_PERIOD.test(detail) && WARRANTY_DISTANCE.test(detail)
 type SpecForPrice = { name: string; mileage: string; shaken: string; engine?: string; transmission?: string; drive?: string }
 
 export function missingItems(p: PricingInput, monthlyFees = false, spec?: SpecForPrice): string[] {
@@ -64,7 +67,7 @@ export function missingItems(p: PricingInput, monthlyFees = false, spec?: SpecFo
   const a = p.adItems
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(a.firstRegistration)) out.push('初度登録年月')
   if (!a.inspection) out.push('定期点検整備')
-  if (a.warranty.has && !WARRANTY_TERM.test(a.warranty.detail)) out.push('保証の期間か距離（例 3か月・3,000km）')
+  if (a.warranty.has && !warrantyComplete(a.warranty.detail)) out.push('保証の期間と距離（例 3か月または3,000km）')
   if (!a.recycle) out.push('リサイクル料金')
   if (!a.color.trim()) out.push('塗色')
   if (!/^[A-Za-z0-9]{3,}$/.test(a.chassisLast3.trim())) out.push('車台番号の下3桁')

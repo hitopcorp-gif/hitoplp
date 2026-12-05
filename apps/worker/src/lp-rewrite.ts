@@ -159,7 +159,12 @@ export function rewriteLp(raw: string, ctx: RewriteContext): string {
   // 構造化データと価格欄は目印に置き換えてから、本文の金額を外す
   html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, '<!--HX-LD-->')
   html = html.replace(/<div class="price-blk[^"]*">[\s\S]*?<\/div>/, '<!--HX-PRICE-->')
+  // 仕様欄（走行距離「3万5000」など）は金額として外さない。価格の欄だけは外す
+  const kept: string[] = []
+  html = html.replace(/<span class="sp-k[^"]*">([\s\S]*?)<\/span><span class="sp-v">[\s\S]*?<\/span>/g, (m, k: string) =>
+    (/価格|総額|円/.test(k) ? m : `<!--HX-SP${kept.push(m) - 1}-->`))
   html = replaceMoneyInBody(html)
+  html = html.replace(/<!--HX-SP(\d+)-->/g, (_, i: string) => kept[Number(i)])
   html = html.replace('<!--HX-LD-->', jsonLd(ctx, names, description, image))
   html = html.replace('<!--HX-PRICE-->', priceHtml(price, row.publishedSpec))
 

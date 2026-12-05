@@ -75,8 +75,8 @@ function parseRow(v: unknown): ListingRow {
   if (typeof r.listingVersion !== 'number' || !Number.isInteger(r.listingVersion) || r.listingVersion < 1) {
     throw new Error(`row.listingVersion (${r.slug})`)
   }
-  // 本文の無い行は「一度も公開せずに片付けた車」の印だけ（古い画面からの初回公開を版の照合で断るため）
-  const tombstone = r.status === 'archived' && r.htmlKey === ''
+  // 本文の無い行は「一度も公開せずに片付けた車」の印（古い画面からの初回公開を版の照合で断るため）と、それを社長が戻したもの
+  const tombstone = (r.status === 'archived' || r.status === 'draft') && r.htmlKey === ''
   if (typeof r.htmlKey !== 'string' || (!tombstone && !htmlKeyPattern(r.slug).test(r.htmlKey))) throw new Error(`row.htmlKey (${r.slug})`)
   if (r.audioKey !== undefined && (typeof r.audioKey !== 'string' || !AUDIO_KEY.test(r.audioKey))) {
     throw new Error(`row.audioKey (${r.slug})`)
@@ -127,6 +127,7 @@ export async function readListing(bucket: R2Bucket): Promise<ReadResult<ListingD
 }
 
 export const OTHER_VEHICLE_MESSAGE = 'このURLは別の車が使っています。'
+export const ARCHIVED_MESSAGE = 'この車は片付け済みです。社長の画面で「戻す」を押してから操作してください。'
 export const STALE_MESSAGE = '他の画面で公開状態が変わりました。読み直してください。'
 
 export type ListingChange = {
@@ -166,6 +167,8 @@ export function applyListingChange(doc: ListingDoc, ch: ListingChange, nowIso: s
   if (previous && previous.vehicleId !== ch.vehicleId) throw new ConflictError(OTHER_VEHICLE_MESSAGE)
   const currentVersion = previous?.listingVersion ?? 0
   if (ch.expectedVersion !== currentVersion) throw new ConflictError(STALE_MESSAGE)
+  // 片付けた車は、社長が「戻す」まで公開・売約・下書きにできない（片付けのやり直しだけ通す）
+  if (previous?.status === 'archived' && ch.status !== 'archived') throw new ConflictError(ARCHIVED_MESSAGE)
 
   const listedNext = ch.status === 'published' || ch.status === 'sold'
   // 公開・売約・再公開は毎回新しい本文（lp/{slug}/{送る版+1}-{乱数}.html）を必ず付ける
@@ -175,7 +178,7 @@ export function applyListingChange(doc: ListingDoc, ch: ListingChange, nowIso: s
     if (!m || Number(m[1]) !== currentVersion + 1) throw new ConflictError(STALE_MESSAGE)
   }
   const htmlKey = ch.htmlKey ?? previous?.htmlKey ?? ''
-  if (!htmlKey && ch.status !== 'archived') throw new ConflictError('この車はまだ公開されていません。')
+  if (!htmlKey && !unlisting) throw new ConflictError('この車はまだ公開されていません。')
   const base = previous ?? { name: '', nameJa: '', year: 0, heroUrl: '' }
   const row: ListingRow = {
     slug: ch.slug,
@@ -236,18 +239,19 @@ export async function setListingAudio(bucket: R2Bucket, slug: string, vehicleId:
   })
 }
 
-// 完全な削除（社長だけ）。片付け済みの行だけを外す（一度も公開していない車は行が無いので null）
-export async function removeArchivedRow(bucket: R2Bucket, slug: string, vehicleId: string): Promise<ListingRow | null> {
+// 片付けた車を戻す（社長だけ）。一覧の行を下書きにして版を1増やす。行が無い・別の車の行なら何もしない
+export async function restoreArchivedRow(bucket: R2Bucket, slug: string, vehicleId: string, nowIso: string): Promise<number> {
   return casUpdate(bucket, {
     key: LISTING_KEY,
     parse: parseListing,
     empty: emptyListing,
+    guardSlug: slug,
+    mustExist: true,
     mutate: (doc) => {
       const row = doc.rows.find((r) => r.slug === slug)
-      if (!row) return { doc, result: null, write: false }
-      if (row.vehicleId !== vehicleId) throw new ConflictError('このURLは別の車が使っています。完全な削除はできません。')
-      if (row.status !== 'archived') throw new ConflictError('完全な削除は、片付けた車だけにできます。')
-      return { doc: { ...doc, rows: doc.rows.filter((r) => r.slug !== slug) }, result: row }
+      if (!row || row.vehicleId !== vehicleId || row.status !== 'archived') return { doc, result: row?.vehicleId === vehicleId ? row.listingVersion : 0, write: false }
+      const next = { ...row, status: 'draft' as const, listingVersion: row.listingVersion + 1, statusChangedAt: nowIso, updatedAt: nowIso }
+      return { doc: { ...doc, rows: doc.rows.map((r) => (r.slug === slug ? next : r)) }, result: next.listingVersion }
     },
   })
 }

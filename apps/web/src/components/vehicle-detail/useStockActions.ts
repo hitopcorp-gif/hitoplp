@@ -32,6 +32,8 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
   const vehicleId = vehicle?.id
   const statusRef = useRef(vehicle?.status)
   statusRef.current = vehicle?.status
+  const archivedRef = useRef(Boolean(vehicle?.archivedAt))
+  archivedRef.current = Boolean(vehicle?.archivedAt)
 
   const reloadListing = useCallback(async () => {
     if (!slug) return
@@ -44,6 +46,13 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
       setNotice(s.notice ?? '')
       // 状態の正は一覧。前の操作が「公開先は済んだが Firestore の保存だけ失敗」で終わっていても、
       // ボタンは一覧の状態で動くように画面を合わせ、Firestore も直しておく
+      // 一覧では片付け済みなのに車両データに印が無い（片付けの途中で保存だけ失敗した）時は、印を付け直す
+      if (mine && s.status === 'archived' && vehicleId && !archivedRef.current) {
+        await updateDoc(doc(db, VEHICLES, vehicleId), { archivedAt: serverTimestamp(), updatedAt: serverTimestamp() }).catch((e: unknown) => {
+          console.warn('archive repair failed:', message(e, ''))
+        })
+        setNotice('この車は片付け済みです。社長の画面で「戻す」を押すと、また公開できます。')
+      }
       const truth = mine && s.status ? (s.status === 'archived' ? 'draft' : s.status) : null
       if (truth && vehicleId && statusRef.current !== truth) {
         setVehicle((prev) => (prev ? { ...prev, status: truth } : prev))
@@ -98,7 +107,7 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
       await updateDoc(doc(db, VEHICLES, v.id), { ...fields, status, updatedAt: serverTimestamp() })
     } catch (e) {
       console.warn('status save failed:', message(e, ''))
-      setNotice(FIRESTORE_LATER)
+      setNotice((prev) => (prev ? `${prev} ${FIRESTORE_LATER}` : FIRESTORE_LATER))
     }
   }
 
@@ -120,8 +129,9 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
   }
 
   async function list(status: 'published' | 'sold') {
+    // 直しは先に保存する（別の画面が先に保存していれば、保存は断られて何も変わらない）。そのあと公開先の版を確かめる
+    if (hasEdits && !(await saveEdits())) throw new Error('編集を保存できなかったので、公開していません。上の案内をご覧ください。')
     await checkVersion()
-    if (hasEdits && !(await saveEdits())) throw new Error('編集の保存に失敗しました。保存してから、もう一度お試しください。')
     const { v, content } = await freshVehicle()
     if (!content) throw new Error('コンテンツがまだ生成されていません')
     const withAudio = status === 'published' ? await ensureAudio(v, content) : v
@@ -142,7 +152,12 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
     const r = await unlistVehicle(v, status, listingVersion ?? 0)
     setListingVersion(r.listingVersion)
     if (status === 'archived') {
-      await updateDoc(doc(db, VEHICLES, v.id), { archivedAt: serverTimestamp(), updatedAt: serverTimestamp() })
+      try {
+        await updateDoc(doc(db, VEHICLES, v.id), { archivedAt: serverTimestamp(), updatedAt: serverTimestamp() })
+      } catch {
+        // 公開先はもう片付け済み（公開はできない）。押し直すか、次に開いた時に印が付く
+        throw new Error('公開ページからは外しました。車両データの保存だけ失敗したので、もう一度「削除」を押してください。')
+      }
       return
     }
     await recordStatus(v, {}, 'draft')

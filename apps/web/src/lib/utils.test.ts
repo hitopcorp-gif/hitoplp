@@ -42,5 +42,12 @@ describe('価格欄', () => {
     }
     expect(missingItems(full)).toEqual([])
     expect(missingItems({ ...full, bodyPriceYen: 700000 })).toContain('車両本体（支払総額より大きい）')
+    // 保証ありは期間と距離の両方（Worker の warrantyComplete と同じ判定）
+    const warranty = (detail: string) => missingItems({ ...full, adItems: { ...full.adItems, warranty: { has: true, detail } } })
+    expect(warranty('3か月')).toContain('保証の期間と距離（例 3か月または3,000km）')
+    expect(warranty('半年・走行距離無制限')).toEqual([])
+    // 主な仕様区分（エンジン・ミッション・駆動のどれか）
+    expect(missingItems(full, false, { name: 'Wish', mileage: '6.5万km', shaken: '2027年3月' })).toContain('エンジン・ミッション・駆動のどれか（基本情報）')
+    expect(missingItems(full, false, { name: 'Wish', mileage: '6.5万km', shaken: '2027年3月', transmission: 'AT' })).toEqual([])
   })
 })

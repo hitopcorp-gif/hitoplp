@@ -160,6 +160,12 @@ export async function isOwner(): Promise<boolean> {
   return res.ok
 }
 
+// 片付けた車を戻す（社長だけ）。公開先の一覧を下書きに戻してから、車両データの印を外す
+export async function restoreVehicle(slug: string, vehicleId: string): Promise<void> {
+  const res = await send(`/api/admin/vehicle/${encodeURIComponent(slug)}/restore`, 'POST', { vehicleId })
+  if (!res.ok) await fail(res, '戻せませんでした')
+}
+
 export async function purgeVehicle(slug: string, vehicleId: string): Promise<void> {
   const res = await apiFetch(`/api/admin/vehicle/${encodeURIComponent(slug)}?vehicleId=${encodeURIComponent(vehicleId)}`, { method: 'DELETE' })
   if (!res.ok) await fail(res, '完全な削除に失敗')

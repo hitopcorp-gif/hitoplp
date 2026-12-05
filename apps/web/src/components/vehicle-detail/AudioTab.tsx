@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { doc, updateDoc } from 'firebase/firestore'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Volume2 } from 'lucide-react'
 import { db } from '@/lib/firebase'
@@ -17,14 +17,14 @@ export function AudioTab({
   slug,
   content,
   audioUrl,
-  onContentChange,
+  saveNarration,
   onAudioUrlChange,
 }: {
   vehicleId: string
   slug: string
   content: GeneratedContent
   audioUrl?: string
-  onContentChange: (narrationText: string) => void
+  saveNarration: (narrationText: string) => Promise<void> // 原稿を保存して画面の値も合わせる
   onAudioUrlChange: (url: string, audioKey: string) => void
 }) {
   const [localText, setLocalText] = useState(content.narrationText ?? '')
@@ -45,14 +45,13 @@ export function AudioTab({
   async function handleSaveText() {
     setSavingText(true)
     setSavedText(false)
+    setRegenError('')
     try {
-      await updateDoc(doc(db, VEHICLES, vehicleId), {
-        'generatedContent.narrationText': localText,
-        updatedAt: serverTimestamp(),
-      })
-      onContentChange(localText)
+      await saveNarration(localText)
       setSavedText(true)
       setTimeout(() => setSavedText(false), 2500)
+    } catch (e) {
+      setRegenError(e instanceof Error ? e.message : '保存できませんでした')
     } finally {
       setSavingText(false)
     }
@@ -65,12 +64,8 @@ export function AudioTab({
     setRegenOk(false)
     setRegenNotice('')
     try {
-      // Save text first
-      await updateDoc(doc(db, VEHICLES, vehicleId), {
-        'generatedContent.narrationText': localText,
-        updatedAt: serverTimestamp(),
-      })
-      onContentChange(localText)
+      // 先に原稿を保存（別の画面の保存とぶつかったら、音声は作らずに止まる）
+      await saveNarration(localText)
 
       // 毎回新しい名前で保存される。公開ページに効いたかどうかは Worker が返す
       const r = await synthesizeAudio(localText, slug, 'lp', vehicleId)

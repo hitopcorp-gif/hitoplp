@@ -75,8 +75,10 @@ describe('削除＝片付け（V2l）', () => {
     expect((await send('GET', '/api/admin/owner', undefined, staff)).status).toBe(403)
     expect((await send('GET', '/api/admin/owner', undefined, await auth())).status).toBe(200)
     expect((await app.request(`/api/admin/vehicle/${WISH}`, { method: 'DELETE', headers: { 'X-Admin-API-Key': ADMIN_KEY } }, env())).status).toBe(401)
-    // 渡した車両IDが一覧の行と違えば、何も消さずに 409（同じURLの別の車を守る）
-    expect((await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=other-car`, undefined, await auth())).status).toBe(409)
+    // 渡した車両IDが一覧の行と違えば、URLの下の本文・一覧の行・その車の価格には触らない（同じURLの別の車を守る）
+    const other = await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=other-car`, undefined, await auth())
+    expect(await other.json()).toMatchObject({ ok: true, filesKept: true })
+    expect(JSON.parse(await t.bucket.objects.get(PRICING_KEY)!.text()).bySlug[WISH]?.vehicleId).toBe(VID)
     expect(t.bucket.objects.has(`lp/${WISH}/1-publx0.html`)).toBe(true)
     expect((await listingOf(t.bucket)).rows).toHaveLength(1)
     const owner = await send('DELETE', `/api/admin/vehicle/${WISH}?vehicleId=${VID}`, undefined, await auth())

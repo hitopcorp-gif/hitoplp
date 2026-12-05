@@ -1,9 +1,10 @@
 import { Hono, type Context } from 'hono'
 import { requireOwner, requireStaff } from './auth'
 import { requireWritesOn, readFlags } from './flags'
-import { isListed, parseSpec, readListing, removeArchivedRow, updateListing, type ListingChange, type ListingStatus } from './listing'
-import { effectivePrice, parsePricingInput, priceStopNotice, readPricing, removePricing, savePricing } from './pricing'
-import { parseCategoryList, readCategories, removeCategories, writeCategories } from './categories'
+import { isListed, parseSpec, readListing, restoreArchivedRow, updateListing, type ListingChange, type ListingStatus } from './listing'
+import { effectivePrice, parsePricingInput, priceStopNotice, readPricing, savePricing } from './pricing'
+import { parseCategoryList, readCategories, writeCategories } from './categories'
+import { purgeVehicle } from './purge'
 import { autoCategories } from './makers'
 import { BusyError, ConflictError, JsonUnreadableError } from './r2-json'
 import { applyAudioToListing, isPublishableAudio, MONEY_NOTICE, saveAudio, synthesize } from './audio'
@@ -238,24 +239,23 @@ adminRoutes.delete('/api/admin/vehicle/:slug', requireWritesOn, requireOwner, as
   if (badSlug(slug)) return c.json({ error: 'bad slug' }, 400)
   const bucket = c.env.IMAGES
   try {
-    // 管理画面が渡した車両IDと一覧の行が違えば、何も消さずに断る（同じURLの別の車を守る）
     const vehicleId = c.req.query('vehicleId') ?? ''
     if (!vehicleId) return c.json({ error: 'vehicleId required' }, 400)
-    await removeArchivedRow(bucket, slug, vehicleId)
-    const removePrefix = async (prefix: string) => {
-      let cursor: string | undefined
-      do {
-        const page = await bucket.list({ prefix, cursor })
-        if (page.objects.length) await bucket.delete(page.objects.map((o) => o.key))
-        cursor = page.truncated ? page.cursor : undefined
-      } while (cursor)
-    }
-    await removePricing(bucket, slug, vehicleId)
-    await removeCategories(bucket, slug, vehicleId)
-    await removePrefix(`lp/${slug}/`)
-    await removePrefix(`audio/${slug}/`)
-    await bucket.delete([`lp/${slug}.html`, `audio/${slug}.mp3`, `audio/${slug}-reel.mp3`])
-    return c.json({ ok: true, vehicleId })
+    const { filesKept } = await purgeVehicle(bucket, slug, vehicleId, isoFromMs(nowMs()))
+    return c.json({ ok: true, vehicleId, filesKept })
+  } catch (e) {
+    return failure(c, e)
+  }
+})
+
+// 片付けた車を戻す（社長だけ）。一覧の行を下書きにする（戻した後は、いつもの公開ボタンでまた出せる）
+adminRoutes.post('/api/admin/vehicle/:slug/restore', requireWritesOn, requireOwner, async (c) => {
+  const slug = c.req.param('slug')
+  if (badSlug(slug)) return c.json({ error: 'bad slug' }, 400)
+  const b = (await jsonBody(c)) as { vehicleId?: unknown } | undefined
+  if (typeof b?.vehicleId !== 'string' || b.vehicleId === '') return c.json({ error: 'vehicleId required' }, 400)
+  try {
+    return c.json({ ok: true, listingVersion: await restoreArchivedRow(c.env.IMAGES, slug, b.vehicleId, isoFromMs(nowMs())) })
   } catch (e) {
     return failure(c, e)
   }

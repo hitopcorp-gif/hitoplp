@@ -145,15 +145,17 @@ export type EffectivePrice =
   | { kind: 'valid'; totalYen: number; bodyYen: number; feesYen: number; condition: string; adItems: AdItems }
   | { kind: 'ask' | 'none'; reason: string }
 
-// 保証「あり」の内容には、期間か走行距離が要る（「保証付き」だけでは足りない）
-export const WARRANTY_TERM = /[0-9０-９一二三四五六七八九十百千]\s?(?:年|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|日|週間|km|ｋｍ|Km|KM|キロ|マイル)|無制限/
+// 保証「あり」の内容には、保証期間と保証走行距離の両方が要る（距離は「無制限」でもよい）。「半年」も期間
+const WARRANTY_PERIOD = /[0-9０-９一二三四五六七八九十百千]\s?(?:年|か月|ヶ月|ケ月|カ月|ヵ月|箇月|月|日|週間)|半年/
+const WARRANTY_DISTANCE = /[0-9０-９一二三四五六七八九十百千]\s?(?:km|ｋｍ|Km|KM|キロ|マイル)|無制限/
+export const warrantyComplete = (detail: string) => WARRANTY_PERIOD.test(detail) && WARRANTY_DISTANCE.test(detail)
 // 主な仕様区分（エンジン・変速機・駆動方式のどれか）
 export const hasSpecClass = (spec: { engine?: string; transmission?: string; drive?: string }) =>
   [spec.engine, spec.transmission, spec.drive].some((v) => (v ?? '').trim() !== '')
 
 export function adItemsComplete(a: AdItems): boolean {
   return MONTH.test(a.firstRegistration) && (a.inspection === 'with' || a.inspection === 'without')
-    && (!a.warranty.has || WARRANTY_TERM.test(a.warranty.detail))
+    && (!a.warranty.has || warrantyComplete(a.warranty.detail))
     && (a.recycle === 'deposited' || a.recycle === 'not_deposited')
     && a.color.trim() !== '' && /^[A-Za-z0-9]{3,}$/.test(a.chassisLast3.trim())
 }

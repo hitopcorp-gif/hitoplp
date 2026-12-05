@@ -16,6 +16,7 @@ import { AudioTab } from '@/components/vehicle-detail/AudioTab'
 import { useAdminAudio } from '@/components/vehicle-detail/useAdminAudio'
 import { PricingSection } from '@/components/vehicle-detail/PricingSection'
 import { useStockActions } from '@/components/vehicle-detail/useStockActions'
+import { saveVehicleEdits } from '@/lib/vehicle-save'
 import { LP_PUBLIC_BASE, LP_PUBLIC_LABEL } from '@/lib/utils'
 import {
   ChevronLeft, Eye, Globe, RotateCcw, BadgeCheck, Edit, Sparkles, Check, Trash2, Volume2,
@@ -81,12 +82,11 @@ export function VehicleDetailPage() {
         situation: vehicle.situation,
         colorTemplate: vehicle.colorTemplate,
       })
-      await updateDoc(doc(db, VEHICLES, id!), {
-        generatedContent: content,
-        updatedAt: serverTimestamp(),
-      })
+      const editRev = await saveVehicleEdits(id!, vehicle.editRev ?? 0, { generatedContent: content })
       setEditedContent(content)
-      setVehicle((prev) => prev ? { ...prev, generatedContent: content } : prev)
+      setVehicle((prev) => prev ? { ...prev, generatedContent: content, editRev } : prev)
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : '文章を作り直せませんでした')
     } finally {
       setRegenerating(false)
     }
@@ -101,9 +101,7 @@ export function VehicleDetailPage() {
     try {
       // updateDoc payload: 値があるフィールドだけ送る。
       // Firestore SDK の型 (UpdateData) は深いネストになるため、型を緩めて構築し any 経由で渡す。
-      const updates: { [key: string]: unknown } = {
-        updatedAt: serverTimestamp(),
-      }
+      const updates: { [key: string]: unknown } = {}
       if (dirty.content && editedContent) updates.generatedContent = editedContent
       if (dirty.detailPhotoUrls && detailPhotoUrls) updates.detailPhotoUrls = detailPhotoUrls
       if (dirty.basicInfo && editedBasicInfo) updates.basicInfo = editedBasicInfo
@@ -119,13 +117,13 @@ export function VehicleDetailPage() {
         }))
       }
 
-      // updates は値のあるフィールドだけを集めた形で、Firestore の UpdateData の深い型に合わせきれないため any で渡す
-      await updateDoc(doc(db, VEHICLES, id), updates as any)
+      // 開いた後に別の画面が保存していたら、書かずに断る（lib/vehicle-save.ts）
+      const editRev = await saveVehicleEdits(id, vehicle?.editRev ?? 0, updates)
 
       // ローカル vehicle state も同期（公開時に最新値が使われるように）
       setVehicle((prev) => {
         if (!prev) return prev
-        const next: Vehicle = { ...prev }
+        const next: Vehicle = { ...prev, editRev }
         if (dirty.content && editedContent) next.generatedContent = editedContent
         if (dirty.detailPhotoUrls && detailPhotoUrls) next.detailPhotoUrls = detailPhotoUrls
         if (dirty.basicInfo && editedBasicInfo) next.basicInfo = editedBasicInfo
@@ -331,9 +329,12 @@ export function VehicleDetailPage() {
             slug={vehicle.slug}
             content={editedContent}
             audioUrl={vehicle.audioUrl}
-            onContentChange={(narrationText) => {
-              const updated = { ...editedContent, narrationText }
-              setEditedContent(updated)
+            saveNarration={async (narrationText) => {
+              const editRev = await saveVehicleEdits(id!, vehicle.editRev ?? 0, { 'generatedContent.narrationText': narrationText })
+              // 本文に保存していない直しがある時は、それを残したまま原稿だけ合わせる（保存済みの値とは別の物にして「直しあり」のまま）
+              const saved = { ...(vehicle.generatedContent ?? editedContent), narrationText }
+              setVehicle((prev) => (prev ? { ...prev, generatedContent: saved, editRev } : prev))
+              setEditedContent(dirty.content ? { ...editedContent, narrationText } : saved)
             }}
             onAudioUrlChange={(url, audioKey) => setVehicle((prev) => prev ? { ...prev, audioUrl: url, audioKey } : prev)}
           />
