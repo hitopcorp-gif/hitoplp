@@ -152,6 +152,13 @@ describe('価格（V2c・V2d・V2f・V2l・V2j）', () => {
     expect((await app.request(`/public/${WISH}`, {}, env())).status).toBe(503) // 一覧がまだ無い（移行前）
   })
 
+  it('新しい車: 下書きの間に価格を一度保存すれば、初回の公開から価格が出る（入れ直し不要）', async () => {
+    await bucket.put(LISTING_KEY, JSON.stringify({ version: 1, rows: [] }))
+    expect((await send('PUT', `/api/pricing/${WISH}`, body())).status).toBe(200)
+    await putStatus('published', 0)
+    expect(await detail()).toContain('¥599,000')
+  })
+
   it('年式か修復歴を変えて再公開すると価格が止まり1行出る。走行距離・車検の更新や車名の直しでは止まらない', async () => {
     await putStatus('published', 0)
     await send('PUT', `/api/pricing/${WISH}`, body())

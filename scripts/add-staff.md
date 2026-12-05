@@ -12,4 +12,4 @@ curl -sS -X PATCH -H "Authorization: Bearer $(gcloud auth print-access-token)" -
   -d '{"fields":{"name":{"stringValue":"<社員の名前>"}}}'
 ```
 
-外す時は、同じ2か所から消す。社長のアカウントは `OWNER_UIDS` にも入っている（片付けた車の完全な削除ができるのは社長だけ）。
+外す時は、同じ2か所から消す。社長のアカウントは Worker の `OWNER_UIDS` にも入れ、`staff/{社長のUID}` の文書には `"owner": {"booleanValue": true}` も入れる（片付けた車の完全な削除ができるのは社長だけ。R2 は Worker、車両データは Firestore のルールで確かめる）。

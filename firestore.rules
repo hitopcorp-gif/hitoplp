@@ -10,14 +10,23 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
     }
 
-    // 新しい管理画面と新版の /lp-publish が使う車両データ（文書IDは車両ID）
+    // 社長（staff の文書に owner: true がある人）。車両データを完全に消せるのは社長だけ
+    function isOwner() {
+      return isStaff()
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.get('owner', false) == true;
+    }
+
+    // 新しい管理画面と新版の /lp-publish が使う車両データ（文書IDは車両ID）。
+    // 社員の削除ボタンは「片付け」（archivedAt を付ける更新）なので、削除の権限は要らない
     match /vehiclesV2/{vehicleId} {
-      allow read, write: if isStaff();
+      allow read, create, update: if isStaff();
+      allow delete: if isOwner();
     }
 
     // 旧い車両データ（移行の記録として残す。ログインなしの読み取りは外した）
     match /vehicles/{vehicleId} {
-      allow read, write: if isStaff();
+      allow read, create, update: if isStaff();
+      allow delete: if isOwner();
     }
 
     match /settings/{doc} {
