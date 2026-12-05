@@ -1,14 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// fal.ai の生成と Worker への保存を偽物にして、「生成は済んだが保存だけ失敗した」時の動きを見る
-const subscribe = vi.fn()
+// Worker 経由の fal.ai 生成と Worker への保存を偽物にして、「生成は済んだが保存だけ失敗した」時の動きを見る
 const uploadObject = vi.fn()
-vi.mock('@fal-ai/client', () => ({ fal: { config: vi.fn(), subscribe } }))
-vi.mock('./api', () => ({ uploadObject }))
+const apiFetch = vi.fn()
+vi.mock('./api', () => ({ uploadObject, apiFetch }))
+
+// subscribe(): 1回の生成（依頼 → 様子聞き1回で完了）。返す出力は mockResolvedValue で決める
+const subscribe = vi.fn()
+const REQ = '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0'
+
+function falWorker() {
+  apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return Response.json({ requestId: REQ })
+    const out = await subscribe(path)
+    const url = out?.data?.images?.[0]?.url ?? out?.data?.video?.url
+    return Response.json({ status: 'COMPLETED', url })
+  })
+}
 
 async function loadReel() {
   vi.resetModules()
-  vi.stubEnv('VITE_FAL_KEY', 'test-fal-key')
   return import('./reel')
 }
 
@@ -16,6 +27,9 @@ describe('リール生成の保存失敗からのやり直し', () => {
   beforeEach(() => {
     subscribe.mockReset()
     uploadObject.mockReset()
+    apiFetch.mockReset()
+    falWorker()
+    vi.stubGlobal('setTimeout', (fn: () => void) => { fn(); return 0 })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))))
   })
   afterEach(() => {
@@ -60,5 +74,31 @@ describe('リール生成の保存失敗からのやり直し', () => {
     reel.forgetUnsavedReelOutputs('car')
     await reel.generateVerticalImage('https://api/hero.webp', 'car')
     expect(subscribe).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Worker 経由の fal.ai 生成', () => {
+  beforeEach(() => {
+    apiFetch.mockReset()
+    vi.stubGlobal('setTimeout', (fn: () => void) => { fn(); return 0 })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('終わるまで様子を聞き、出力の URL を返す。鍵は画面から送らない', async () => {
+    const reel = await loadReel()
+    const states = [{ status: 'IN_QUEUE', queuePosition: 2 }, { status: 'IN_PROGRESS' }, { status: 'COMPLETED', url: 'https://fal.media/v.png' }]
+    apiFetch.mockImplementation(async (_path: string, init?: RequestInit) =>
+      init?.method === 'POST' ? Response.json({ requestId: REQ }) : Response.json(states.shift()))
+    await expect(reel.runFal('vertical', 'https://api/api/image/hero.webp')).resolves.toBe('https://fal.media/v.png')
+    expect(apiFetch.mock.calls[0][0]).toBe('/api/fal/vertical')
+    expect(JSON.parse(String(apiFetch.mock.calls[0][1].body))).toEqual({ imageUrl: 'https://api/api/image/hero.webp' })
+    expect(apiFetch.mock.calls[1][0]).toBe(`/api/fal/vertical/${REQ}`)
+    expect(apiFetch).toHaveBeenCalledTimes(4)
+  })
+
+  it('fal.ai に断られたら、その理由を画面のエラーに出す', async () => {
+    const reel = await loadReel()
+    apiFetch.mockResolvedValue(Response.json({ error: 'fal.ai 401: No user found for Key ID and Secret' }, { status: 502 }))
+    await expect(reel.runFal('reel', 'https://api/api/image/v.jpg')).rejects.toThrow('No user found for Key ID and Secret')
   })
 })
