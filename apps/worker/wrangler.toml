@@ -13,7 +13,7 @@ ALLOWED_ORIGIN = "*"
 FIREBASE_PROJECT_ID = "hitoplp"
 ALLOWED_UIDS = "ySGRzlAU83MIwImFVNG58Uwy4Ty2"
 # 書き込みの道の停止スイッチ（on＝今のまま。切替の間だけ off にして出し直す）
-ADMIN_WRITES = "on"
+ADMIN_WRITES = "off"
 
 [[r2_buckets]]
 binding = "IMAGES"
