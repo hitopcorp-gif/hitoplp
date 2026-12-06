@@ -12,8 +12,24 @@ ALLOWED_ORIGIN = "*"
 # 社員アカウントを足す時は UID をカンマ区切りで追加する（UID は秘密ではない。署名つきトークンが無いと名乗れない）。
 FIREBASE_PROJECT_ID = "hitoplp"
 ALLOWED_UIDS = "ySGRzlAU83MIwImFVNG58Uwy4Ty2"
-# 書き込みの道の停止スイッチ（on＝今のまま。切替の間だけ off にして出し直す）
+# 社長だけ（完全な削除・片付けた車を戻す）。ALLOWED_UIDS にも入っている UID だけが通る（src/auth.ts requireOwner）
+OWNER_UIDS = "ySGRzlAU83MIwImFVNG58Uwy4Ty2"
+
+# ── 切り替えの設定値（正はここだけ。Cloudflare の管理画面では変えない。変えるのは PR でだけ）──
+# 新しい入口（/service/・/stock/american/・/stock/vintage/）へのリンクと引数つきの問い合わせボタン、
+# workers.dev の旧URLの301。両入口が hi-top.net で 200 になったのを確かめてから、別の小さな PR で on にする
+SITE_LINKS = "off"
+# 書き込みの道の停止スイッチ（切替の間だけ off）
+# 切替の間は止めたまま出す（§6-2 ⑤）。⑥の確認の後、社長の確認をもらって "on" にする PR を出す
 ADMIN_WRITES = "off"
+# 戻し方で使う（minimal: 見た目・ヘッダー・カテゴリ・相談ボタン・リンクを止め、価格を伏せる処理などだけ残す）
+SERVE_MODE = "full"
+# ヴィンテージの年式基準（この年以前）。社長が公開前に決める（案: 1989）
+VINTAGE_MAX_YEAR = "1989"
+# 月割りの費用（自動車税の未経過分）を支払総額に含めて毎月計算し直すか。off（既定）は同じ額で続く。社長が決める（§6-1）
+MONTHLY_FEES = "off"
+# 配信時の書き換えの中身を変えた日（sitemap の lastmod の下限）。この PR をマージする日に直す
+REWRITE_RELEASED_AT = "2026-12-06"
 
 [[r2_buckets]]
 binding = "IMAGES"

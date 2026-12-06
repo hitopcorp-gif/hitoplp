@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Vehicle, GeneratedContent } from '@/types'
 import { generateLpHtml } from '@/lib/lp-generator'
-import { LP_DRAFT_BASE, LP_DRAFT_LABEL, LP_PUBLIC_BASE, LP_PUBLIC_LABEL } from '@/lib/utils'
+import { LP_PUBLIC_BASE, LP_PUBLIC_LABEL } from '@/lib/utils'
+import { useAdminAudio } from './vehicle-detail/useAdminAudio'
 
 interface Props {
   vehicle: Vehicle
@@ -13,11 +14,14 @@ type ViewMode = 'desktop' | 'mobile'
 export function LpPreview({ vehicle, content }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [viewMode, setViewMode] = useState<ViewMode>('desktop')
-  // 在庫一覧に載った車（公開中・SOLD）だけ hi-top.net で開ける。下書きは Worker のアドレスで確認する
+  // 在庫一覧に載った車（公開中・SOLD）だけ hi-top.net で開ける。下書きはこのプレビューと「ブラウザで開く」で確かめる
   const listed = vehicle.status === 'published' || vehicle.status === 'sold'
+  // 音声はログインが要る窓口にあるので、読み込んだ blob の住所に差し替えて埋め込む（そのままだとプレビューで 401）
+  const audioSrc = useAdminAudio(vehicle.audioUrl)
+  const previewVehicle = useMemo(() => ({ ...vehicle, audioUrl: audioSrc || undefined }), [vehicle, audioSrc])
 
   useEffect(() => {
-    const html = generateLpHtml(vehicle, content, false)
+    const html = generateLpHtml(previewVehicle, content, false)
     const iframe = iframeRef.current
     if (!iframe) return
     const doc = iframe.contentDocument
@@ -25,10 +29,10 @@ export function LpPreview({ vehicle, content }: Props) {
     doc.open()
     doc.write(html)
     doc.close()
-  }, [vehicle, content, viewMode])
+  }, [previewVehicle, content, viewMode])
 
   function openInBrowser() {
-    const html = generateLpHtml(vehicle, content, false)
+    const html = generateLpHtml(previewVehicle, content, false)
     const blob = new Blob([html], { type: 'text/html' })
     const url = URL.createObjectURL(blob)
     window.open(url, '_blank')
@@ -44,16 +48,18 @@ export function LpPreview({ vehicle, content }: Props) {
           <div className="w-3 h-3 rounded-full bg-white/20" />
           <div className="w-3 h-3 rounded-full bg-white/20" />
         </div>
-        <a
-          href={`${listed ? LP_PUBLIC_BASE : LP_DRAFT_BASE}/${vehicle.slug}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex-1 bg-white/5 rounded px-3 py-1 hover:bg-white/10 transition-colors"
-        >
-          <span className="text-xs text-white/30">
-            {listed ? LP_PUBLIC_LABEL : LP_DRAFT_LABEL}/{vehicle.slug}
-          </span>
-        </a>
+        {listed ? (
+          <a
+            href={`${LP_PUBLIC_BASE}/${vehicle.slug}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex-1 bg-white/5 rounded px-3 py-1 hover:bg-white/10 transition-colors"
+          >
+            <span className="text-xs text-white/30">{LP_PUBLIC_LABEL}/{vehicle.slug}</span>
+          </a>
+        ) : (
+          <span className="flex-1 bg-white/5 rounded px-3 py-1 text-xs text-white/30">下書き（公開すると {LP_PUBLIC_LABEL}/{vehicle.slug} に出ます）</span>
+        )}
         {/* Open in browser */}
         <button
           onClick={openInBrowser}

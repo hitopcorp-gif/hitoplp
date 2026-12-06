@@ -1,20 +1,41 @@
 rules_version = '2';
 
+// 許可済みの担当者（staff/{uid} がある人）だけが読み書きできる。
+// Firebase Auth は誰でも新規登録できるので、ログインしているだけでは通さない。
+// staff は画面からは誰も書けない（社長 Mac の手順で Worker の ALLOWED_UIDS と同時に足す。scripts/add-staff.md）。
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Only authenticated users can read/write
-    match /vehicles/{vehicleId} {
-      allow read, write: if request.auth != null;
+    function isStaff() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
     }
 
-    // LP pages can be read publicly (for the public listing)
-    match /vehicles/{vehicleId} {
-      allow read: if resource.data.status == 'published' || resource.data.status == 'sold';
+    // 社長（staff の文書に owner: true がある人）。車両データを完全に消せるのは社長だけ
+    function isOwner() {
+      return isStaff()
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.get('owner', false) == true;
     }
 
-    // Prompt settings — admin only
+    // 新しい管理画面と新版の /lp-publish が使う車両データ（文書IDは車両ID）。
+    // 社員の削除ボタンは「片付け」（archivedAt を付ける更新）なので、削除の権限は要らない
+    match /vehiclesV2/{vehicleId} {
+      allow read, create, update: if isStaff();
+      allow delete: if isOwner();
+    }
+
+    // 旧い車両データ（移行の記録として残す。ログインなしの読み取りは外した）
+    match /vehicles/{vehicleId} {
+      allow read, create, update: if isStaff();
+      allow delete: if isOwner();
+    }
+
     match /settings/{doc} {
-      allow read, write: if request.auth != null;
+      allow read, write: if isStaff();
+    }
+
+    match /staff/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
     }
   }
 }

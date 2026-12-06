@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore'
+import { VEHICLES } from '@/lib/collections'
 import { db } from '@/lib/firebase'
 import { slugify } from '@/lib/utils'
 import { Step1BasicInfo } from '@/components/steps/Step1BasicInfo'
@@ -39,8 +40,8 @@ export function NewVehiclePage() {
 
   async function handleGenerate() {
     if (!basicInfo || !situation) return
-    const slug = slugify(basicInfo.name)
-    const docRef = await addDoc(collection(db, 'vehicles'), {
+    const slug = slugify(basicInfo.name, basicInfo.year)
+    const docRef = await addDoc(collection(db, VEHICLES), {
       slug,
       basicInfo,
       situation,

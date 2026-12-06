@@ -72,6 +72,7 @@ export interface GeneratedContent {
   igCaption: string
   igHashtags: string
   tweetText: string
+  snsPriceFree?: boolean // 価格を渡さずに作った投稿文（新版の生成）。無い車の投稿文は、コピーの時に作り直す
   narrationText?: string
   reelNarration?: string
   seo?: {
@@ -91,9 +92,14 @@ export interface Vehicle {
   generatedContent?: GeneratedContent
   detailPhotoUrls?: [string, string, string, string]
   audioUrl?: string
+  audioKey?: string // 公開ページの音声（Worker が金額の無い原稿だと確かめたもの）
+  archivedAt?: Date // 削除（片付け）した日時。通常の一覧から隠す
+  editRev?: number // 編集の保存の番号（lib/vehicle-save.ts。別の画面の保存を上書きしないため）
+  sourceVehicleId?: string // /lp-publish に渡した車両ID（再実行で同じ車両データを使う）
   // Phase 2 — SNS素材（LPとは独立）
   reelVideoUrl?: string
   reelAudioUrl?: string
+  reelAudioPriceFree?: boolean // 価格なしの原稿で作ったリール音声。無い車の音声は結合・ダウンロードに使わない
   reelNarration?: string
   feedImageUrl?: string
   ogpImageUrl?: string

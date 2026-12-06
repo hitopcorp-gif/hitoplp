@@ -57,6 +57,7 @@ export interface GeneratedContent {
   igCaption: string
   igHashtags: string
   tweetText: string
+  snsPriceFree?: boolean // 価格を渡さずに作った投稿文（新版の生成）。無い車の投稿文は、コピーの時に作り直す
   narrationText?: string
   reelNarration?: string
   seo?: {

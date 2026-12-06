@@ -128,7 +128,11 @@ export function generateLpHtml(vehicle: Vehicle, content: GeneratedContent, prev
     photos.find((p) => p.url === url),
   )
 
-  const priceDisplay = basicInfo.isAsk ? 'ASK' : basicInfo.price
+  // 価格は配信時に Worker が lp/pricing.json から出す（ここでは金額を書かない）
+  const displayName = content.nameJa || basicInfo.name
+  const canonical = `https://hi-top.net/stock/${vehicle.slug}`
+  const altOf = (p: CarPhoto | undefined, fallback: '外装' | '内装' | '細部') =>
+    `${displayName} ${p?.tag === 'interior' ? '内装' : p?.tag === 'detail' ? '細部' : p ? '外装' : fallback}`.replace(/"/g, '&quot;')
   const titleLines = splitVehicleName(basicInfo.name)
 
   const specs = [
@@ -150,14 +154,14 @@ export function generateLpHtml(vehicle: Vehicle, content: GeneratedContent, prev
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${basicInfo.name} | HI-TOP JOURNAL</title>
+<title>${displayName}（${basicInfo.year}年式）｜北九州の中古車｜HI-TOP</title>
 <meta name="description" content="${content.seo?.metaDescription ?? content.subtitle}">
 ${content.seo?.keywords ? `<meta name="keywords" content="${content.seo.keywords}">` : ''}
-<link rel="canonical" href="https://hitoplp-api.hitopcorp.workers.dev/${vehicle.slug}">
+<link rel="canonical" href="${canonical}">
 <meta property="og:type" content="article">
 <meta property="og:title" content="${basicInfo.name} | HI-TOP CORPORATION">
 <meta property="og:description" content="${content.seo?.ogDescription ?? content.subtitle}">
-<meta property="og:url" content="https://hitoplp-api.hitopcorp.workers.dev/${vehicle.slug}">
+<meta property="og:url" content="${canonical}">
 <meta property="og:site_name" content="HI-TOP CORPORATION">
 <meta property="og:locale" content="ja_JP">
 ${(vehicle.ogpImageUrl || heroUrl) ? `<meta property="og:image" content="${vehicle.ogpImageUrl || heroUrl}">
@@ -170,23 +174,16 @@ ${(vehicle.ogpImageUrl || heroUrl) ? `<meta name="twitter:image" content="${vehi
 <script type="application/ld+json">
 ${JSON.stringify({
   "@context": "https://schema.org",
-  "@type": "Vehicle",
+  "@type": "Car",
   "name": basicInfo.name,
   "description": content.seo?.metaDescription ?? content.subtitle,
-  "brand": { "@type": "Brand", "name": basicInfo.name.split(' ')[0] },
   "modelDate": String(basicInfo.year),
   "mileageFromOdometer": { "@type": "QuantitativeValue", "value": basicInfo.mileage },
   "vehicleTransmission": basicInfo.transmission,
   "driveWheelConfiguration": basicInfo.drive,
   "vehicleEngine": { "@type": "EngineSpecification", "name": basicInfo.engine },
   ...(heroUrl ? { "image": heroUrl } : {}),
-  "offers": {
-    "@type": "Offer",
-    "priceCurrency": "JPY",
-    ...(basicInfo.isAsk ? { "availability": "https://schema.org/InStock" } : { "price": basicInfo.price.replace(/[^0-9]/g, ''), "availability": "https://schema.org/InStock" }),
-    "seller": { "@type": "Organization", "name": "HI-TOP CORPORATION", "url": "https://hi-top.net" }
-  },
-  "url": `https://hitoplp-api.hitopcorp.workers.dev/${vehicle.slug}`
+  "url": canonical
 })}
 </script>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-95LD1B13QH"></script>
@@ -489,9 +486,9 @@ footer { border-top: 1px solid rgba(255,255,255,0.05); padding: 56px 0; }
 <nav class="nav">
   <a href="https://hi-top.net" class="nav-brand">
     <img src="${LOGO_URL}" class="nav-shield" alt="HI-TOP">
-    <span class="nav-logo">HI-TOP JOURNAL</span>
+    <span class="nav-logo">STOCK</span>
   </a>
-  <a href="https://hitoplp-api.hitopcorp.workers.dev/" class="nav-tag sans" style="text-decoration:none;color:rgba(255,255,255,0.45);font-size:11px;letter-spacing:0.12em;transition:color 0.3s ease;">← Back to List</a>
+  <a href="https://hi-top.net/stock/" class="nav-tag sans" style="text-decoration:none;color:rgba(255,255,255,0.45);font-size:11px;letter-spacing:0.12em;transition:color 0.3s ease;">← Back to List</a>
 </nav>
 
 <!-- HERO -->
@@ -502,7 +499,7 @@ footer { border-top: 1px solid rgba(255,255,255,0.05); padding: 56px 0; }
   <div class="hero-grain"></div>
   <div class="hero-grad"></div>
   <div class="hero-content">
-    <p class="hero-label sans">HI-TOP Journal — ${basicInfo.year}</p>
+    <p class="hero-label sans">${basicInfo.year}年式・北九州</p>
     <h1 class="hero-name en">
       ${titleLines.map((l) => `<span class="hero-name-line${l.type === 'trim' ? ' hero-trim' : l.type === 'grade' ? ' hero-grade' : ''}">${l.text}</span>`).join('\n      ')}
     </h1>
@@ -526,7 +523,7 @@ ${mobileStripObjs.length > 0 ? `
 <!-- MOBILE PHOTO STRIP -->
 <div class="mob-strip" style="padding-top:32px;padding-bottom:32px;">
   ${mobileStripObjs.map((p, i) => `<div class="mob-strip-item">
-    <img src="${p.url}"${srcsetAttr(p, '72vw')} alt="" loading="lazy">
+    <img src="${p.url}"${srcsetAttr(p, '72vw')} alt="${altOf(p, '外装')}" loading="lazy">
     <span class="mob-strip-count">${i + 1} / ${mobileStripObjs.length}</span>
   </div>`).join('')}
 </div>` : ''}
@@ -537,7 +534,7 @@ ${mobileStripObjs.length > 0 ? `
     <span class="s-ghost en ${R}">01</span>
     <div class="two">
       <div class="ph ${R}">
-        ${sec1Photo ? `<img src="${sec1Photo}"${srcsetAttr(sec1PhotoObj, '100vw')} alt="" loading="lazy">` : ''}
+        ${sec1Photo ? `<img src="${sec1Photo}"${srcsetAttr(sec1PhotoObj, '100vw')} alt="${altOf(sec1PhotoObj, '外装')}" loading="lazy">` : ''}
       </div>
       <div class="tx">
         <p class="s-eyebrow sans ${R}">01 / ${content.section1.title}</p>
@@ -550,7 +547,7 @@ ${mobileStripObjs.length > 0 ? `
   </div>
 </section>
 
-${fullBreed1 ? `<div class="fb"><img src="${fullBreed1}"${srcsetAttr(fullBreed1Obj, '100vw')} alt="" class="fb-par" loading="lazy"><div class="fb-over"></div></div>` : ''}
+${fullBreed1 ? `<div class="fb"><img src="${fullBreed1}"${srcsetAttr(fullBreed1Obj, '100vw')} alt="${altOf(fullBreed1Obj, '外装')}" class="fb-par" loading="lazy"><div class="fb-over"></div></div>` : ''}
 
 <div class="pq">
   <span class="pq-mark en">"</span>
@@ -571,13 +568,13 @@ ${fullBreed1 ? `<div class="fb"><img src="${fullBreed1}"${srcsetAttr(fullBreed1O
         </div>
       </div>
       <div class="ph ${R}">
-        ${sec2Photo ? `<img src="${sec2Photo}"${srcsetAttr(sec2PhotoObj, '100vw')} alt="" loading="lazy">` : ''}
+        ${sec2Photo ? `<img src="${sec2Photo}"${srcsetAttr(sec2PhotoObj, '100vw')} alt="${altOf(sec2PhotoObj, '内装')}" loading="lazy">` : ''}
       </div>
     </div>
   </div>
 </section>
 
-${fullBreed2 ? `<div class="fb"><img src="${fullBreed2}"${srcsetAttr(fullBreed2Obj, '100vw')} alt="" class="fb-par" loading="lazy"><div class="fb-over"></div></div>` : ''}
+${fullBreed2 ? `<div class="fb"><img src="${fullBreed2}"${srcsetAttr(fullBreed2Obj, '100vw')} alt="${altOf(fullBreed2Obj, '外装')}" class="fb-par" loading="lazy"><div class="fb-over"></div></div>` : ''}
 
 <!-- SECTION 03 DETAILS -->
 <section class="sec">
@@ -590,7 +587,7 @@ ${fullBreed2 ? `<div class="fb"><img src="${fullBreed2}"${srcsetAttr(fullBreed2O
       ${(content.section3?.details ?? []).map((d, i) => {
         const det = normalizeDetail(d as DetailItem)
         return `<div class="di ${R} d${(i % 2) + 1}">
-          <div class="di-img">${detailGrid[i] ? `<img src="${detailGrid[i]}"${srcsetAttr(detailGridObjs[i], '(max-width: 900px) 50vw, 25vw')} alt="" loading="lazy">` : '<div style="width:100%;height:300px;background:#111;"></div>'}</div>
+          <div class="di-img">${detailGrid[i] ? `<img src="${detailGrid[i]}"${srcsetAttr(detailGridObjs[i], '(max-width: 900px) 50vw, 25vw')} alt="${displayName.replace(/"/g, '&quot;')} 細部" loading="lazy">` : '<div style="width:100%;height:300px;background:#111;"></div>'}</div>
           <p class="di-n en">0${i + 1}</p>
           <p class="di-cap">${det.caption}</p>
           <p class="di-desc sans">${det.description}</p>
@@ -600,7 +597,7 @@ ${fullBreed2 ? `<div class="fb"><img src="${fullBreed2}"${srcsetAttr(fullBreed2O
   </div>
 </section>
 
-${fullBreed3 ? `<div class="fb"><img src="${fullBreed3}"${srcsetAttr(fullBreed3Obj, '100vw')} alt="" class="fb-par" loading="lazy"><div class="fb-over"></div></div>` : ''}
+${fullBreed3 ? `<div class="fb"><img src="${fullBreed3}"${srcsetAttr(fullBreed3Obj, '100vw')} alt="${altOf(fullBreed3Obj, '内装')}" class="fb-par" loading="lazy"><div class="fb-over"></div></div>` : ''}
 
 ${content.pullQuote2 ? `<div class="pq">
   <span class="pq-mark en">"</span>
@@ -616,8 +613,8 @@ ${content.pullQuote2 ? `<div class="pq">
       ${specs.map(([k, v]) => `<div class="sp-row ${R}"><span class="sp-k sans">${k}</span><span class="sp-v">${v}</span></div>`).join('')}
     </div>
     <div class="price-blk ${R}">
-      <span class="price-lbl sans">Price</span>
-      <span class="price-num en">${priceDisplay}</span>
+      <span class="price-lbl sans">価格</span>
+      <span class="price-num en" style="font-size:18px">価格は在庫ページに表示されます</span>
     </div>
   </div>
 </section>
@@ -650,14 +647,14 @@ ${vehicle.status === 'sold' ? `
 <!-- Share + Follow -->
 <div style="text-align:center;padding:40px 0 20px;">
   <div style="display:flex;justify-content:center;gap:16px;flex-wrap:wrap;margin-bottom:32px;">
-    <a href="https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(`https://hitoplp-api.hitopcorp.workers.dev/${vehicle.slug}`)}"
+    <a href="https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(canonical)}"
        target="_blank" rel="noopener"
        style="display:inline-flex;align-items:center;gap:6px;padding:8px 20px;border:1px solid rgba(255,255,255,0.08);border-radius:2px;font-family:'Noto Sans JP',sans-serif;font-size:10px;letter-spacing:0.1em;color:rgba(255,255,255,0.3);text-decoration:none;transition:all 0.3s;"
        onmouseover="this.style.borderColor='rgba(196,162,101,0.3)';this.style.color='rgba(255,255,255,0.5)'"
        onmouseout="this.style.borderColor='rgba(255,255,255,0.08)';this.style.color='rgba(255,255,255,0.3)'">
       LINEで送る
     </a>
-    <button onclick="navigator.clipboard.writeText('https://hitoplp-api.hitopcorp.workers.dev/${vehicle.slug}');this.textContent='コピーしました';setTimeout(()=>{this.textContent='リンクをコピー'},2000)"
+    <button onclick="navigator.clipboard.writeText('${canonical}');this.textContent='コピーしました';setTimeout(()=>{this.textContent='リンクをコピー'},2000)"
        style="display:inline-flex;align-items:center;gap:6px;padding:8px 20px;border:1px solid rgba(255,255,255,0.08);border-radius:2px;background:transparent;font-family:'Noto Sans JP',sans-serif;font-size:10px;letter-spacing:0.1em;color:rgba(255,255,255,0.3);cursor:pointer;transition:all 0.3s;"
        onmouseover="this.style.borderColor='rgba(196,162,101,0.3)';this.style.color='rgba(255,255,255,0.5)'"
        onmouseout="this.style.borderColor='rgba(255,255,255,0.08)';this.style.color='rgba(255,255,255,0.3)'">
@@ -838,36 +835,28 @@ ${vehicle.audioUrl ? `
 
 <script>
 (function(){
-  var a=new Audio('${vehicle.audioUrl}');
-  var bar=document.getElementById('audio-bar'),barEq=document.getElementById('bar-eq');
-  var heroCta=document.getElementById('hero-audio-cta'),floatBtn=document.getElementById('audio-float');
-  var toggle=document.getElementById('audio-toggle'),playI=document.getElementById('play-icon'),pauseI=document.getElementById('pause-icon');
-  var prog=document.getElementById('audio-progress'),progBar=document.getElementById('audio-progress-bar'),timeD=document.getElementById('audio-time');
-  var isOpen=false,heroH=document.getElementById('hero').offsetHeight;
-
-  function fmt(s){var m=Math.floor(s/60),sec=Math.floor(s%60);return m+':'+(sec<10?'0':'')+sec;}
-
+  var src=${JSON.stringify(vehicle.audioUrl ?? '')},a=null,isOpen=false;
+  function $(id){return document.getElementById(id)}
+  var bar=$('audio-bar'),heroCta=$('hero-audio-cta'),floatBtn=$('audio-float'),toggle=$('audio-toggle');
+  var playI=$('play-icon'),pauseI=$('pause-icon'),prog=$('audio-progress'),progBar=$('audio-progress-bar'),timeD=$('audio-time');
+  if(!bar||!floatBtn||!toggle)return;
+  var hero=$('hero'),heroH=hero?hero.offsetHeight:600;
+  function fmt(s){if(!isFinite(s))return '0:00';var m=Math.floor(s/60),x=Math.floor(s%60);return m+':'+(x<10?'0':'')+x;}
+  /* 再生ボタンを押した時に初めて音源を設定する（操作前に MP3 を読まない） */
+  function au(){if(!a){a=new Audio(src);a.ontimeupdate=function(){if(prog&&a.duration)prog.style.width=(a.currentTime/a.duration*100)+'%';if(timeD)timeD.textContent=fmt(a.currentTime)+' / '+fmt(a.duration);};a.onended=function(){pause();if(prog)prog.style.width='0%';};}return a;}
+  function icons(p){if(playI)playI.style.display=p?'none':'block';if(pauseI)pauseI.style.display=p?'block':'none';}
+  function play(){au().play();icons(true);bar.classList.add('playing');}
+  function pause(){if(a)a.pause();icons(false);bar.classList.remove('playing');}
   function openBar(){isOpen=true;bar.classList.add('open');floatBtn.classList.remove('visible');if(heroCta)heroCta.style.display='none';}
-  function closeBar(){isOpen=false;bar.classList.remove('open');bar.classList.remove('playing');a.pause();playI.style.display='block';pauseI.style.display='none';checkFloat();}
-  function play(){a.play();playI.style.display='none';pauseI.style.display='block';bar.classList.add('playing');}
-  function pause(){a.pause();playI.style.display='block';pauseI.style.display='none';bar.classList.remove('playing');}
-  function startPlay(){openBar();play();}
-
-  function checkFloat(){
-    if(isOpen)return;
-    if(window.scrollY>heroH*0.8){floatBtn.classList.add('visible');if(heroCta)heroCta.style.opacity='0';}
-    else{floatBtn.classList.remove('visible');if(heroCta)heroCta.style.opacity='1';}
-  }
-
+  function closeBar(){isOpen=false;bar.classList.remove('open');pause();checkFloat();}
+  function checkFloat(){if(isOpen)return;var past=window.scrollY>heroH*0.8;floatBtn.classList.toggle('visible',past);if(heroCta)heroCta.style.opacity=past?'0':'1';}
   window.addEventListener('scroll',checkFloat,{passive:true});
-
-  if(heroCta)heroCta.onclick=startPlay;
-  floatBtn.onclick=startPlay;
-  toggle.onclick=function(){if(a.paused)play();else pause();};
-  document.getElementById('audio-close').onclick=closeBar;
-  a.ontimeupdate=function(){var p=(a.currentTime/a.duration)*100;prog.style.width=p+'%';timeD.textContent=fmt(a.currentTime)+' / '+fmt(a.duration);};
-  a.onended=function(){pause();prog.style.width='0%';};
-  progBar.onclick=function(e){var r=progBar.getBoundingClientRect();a.currentTime=((e.clientX-r.left)/r.width)*a.duration;};
+  function start(){openBar();play();}
+  if(heroCta)heroCta.onclick=start;
+  floatBtn.onclick=start;
+  toggle.onclick=function(){if(!a||a.paused)play();else pause();};
+  var close=$('audio-close');if(close)close.onclick=closeBar;
+  if(progBar)progBar.onclick=function(e){if(!a||!a.duration)return;var r=progBar.getBoundingClientRect();a.currentTime=((e.clientX-r.left)/r.width)*a.duration;};
 })();
 </script>
 ` : ''}

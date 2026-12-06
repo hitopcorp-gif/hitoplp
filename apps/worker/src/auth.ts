@@ -11,6 +11,7 @@ export type AuthBindings = {
   ADMIN_API_KEY?: string
   FIREBASE_PROJECT_ID?: string
   ALLOWED_UIDS?: string
+  OWNER_UIDS?: string // 社長だけ（完全な削除・片付けた車の戻し）。wrangler.toml [vars]
 }
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
@@ -220,5 +221,25 @@ export const requireStaff = createMiddleware<{ Bindings: AuthBindings }>(async (
   }
   if (!user) return c.json({ error: 'unauthorized' }, 401)
   if (!allowed.has(user.uid)) return c.json({ error: 'forbidden' }, 403)
+  await next()
+})
+
+// 社長だけの窓口（完全な削除・片付けた車を戻す）。スクリプトの鍵（X-Admin-API-Key）では通さない
+export const requireOwner = createMiddleware<{ Bindings: AuthBindings }>(async (c, next) => {
+  const match = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(c.req.header('Authorization') ?? '')
+  if (!match) return c.json({ error: 'unauthorized' }, 401)
+  const projectId = c.env.FIREBASE_PROJECT_ID
+  const owners = parseUidList(c.env.OWNER_UIDS)
+  const allowed = parseUidList(c.env.ALLOWED_UIDS)
+  if (!projectId || owners.size === 0) return c.json({ error: 'owner auth not configured (OWNER_UIDS)' }, 503)
+  let user: VerifiedUser | null
+  try {
+    user = await verifyFirebaseIdToken(match[1], projectId)
+  } catch (e) {
+    if (e instanceof AuthUnavailableError) return c.json({ error: 'auth temporarily unavailable' }, 503)
+    throw e
+  }
+  if (!user) return c.json({ error: 'unauthorized' }, 401)
+  if (!owners.has(user.uid) || !allowed.has(user.uid)) return c.json({ error: '社長のアカウントだけができる操作です。' }, 403)
   await next()
 })
