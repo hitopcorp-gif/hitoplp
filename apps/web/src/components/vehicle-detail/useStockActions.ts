@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
 import { audioKeyFrom, getListingState, synthesizeAudio } from '@/lib/stock-api'
 import { listVehicle, unlistVehicle } from '@/lib/publish'
+import { readVehicleAt } from '@/lib/vehicle-save'
 import type { GeneratedContent, Vehicle } from '@/types'
 
 // 公開・売約・非公開・削除（片付け）。ボタンと手順は今のまま、裏で「読んだ版」を付けて送る。
 // 公開先（R2）が断った時（409 など）は Firestore の状態を変えず、1文だけ出す（読み直せばそのまま続けられる）
+
+// 編集の保存の結果（保存できたら新しい編集番号、できなければ画面に出す文）
+export type SaveResult = { editRev: number } | { error: string }
 
 type Args = {
   id: string | undefined
   vehicle: Vehicle | null
   setVehicle: (fn: (prev: Vehicle | null) => Vehicle | null) => void
   hasEdits: boolean
-  saveEdits: () => Promise<boolean>
+  saveEdits: () => Promise<SaveResult>
   onArchived: () => void
 }
 
@@ -28,6 +32,7 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
   const [publishError, setPublishError] = useState('')
   const [notice, setNotice] = useState('')
   const [listingVersion, setListingVersion] = useState<number | null>(null)
+  const [pricingVersion, setPricingVersion] = useState<number | null>(null) // 読んだ（か、この画面で保存した）価格の版
   const slug = vehicle?.slug
   const vehicleId = vehicle?.id
   const statusRef = useRef(vehicle?.status)
@@ -43,6 +48,7 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
       // （片付けは Firestore だけで済み、公開しようとすれば Worker が「別の車が使っています」で断る）
       const mine = !s.vehicleId || s.vehicleId === vehicleId
       setListingVersion(mine ? s.listingVersion : 0)
+      setPricingVersion(s.pricingVersion)
       setNotice(s.notice ?? '')
       // 状態の正は一覧。前の操作が「公開先は済んだが Firestore の保存だけ失敗」で終わっていても、
       // ボタンは一覧の状態で動くように画面を合わせ、Firestore も直しておく
@@ -92,15 +98,6 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
     if ((mine ? s.listingVersion : 0) !== listingVersion) throw new Error(STALE)
   }
 
-  // 変えた項目を保存したあとの、最新の車両データ（別の画面で保存した値も入る）。片付けた車は公開しない
-  async function freshVehicle(): Promise<{ v: Vehicle; content: GeneratedContent | null }> {
-    const snap = await getDoc(doc(db, VEHICLES, vehicleId ?? ''))
-    if (!snap.exists()) throw new Error('車両データが見つかりません。画面を読み直してください。')
-    const v = { id: snap.id, ...snap.data() } as Vehicle
-    if (v.archivedAt) throw new Error('この車は片付け済みです。社長の画面で戻してから公開してください。')
-    return { v, content: v.generatedContent ?? null }
-  }
-
   // 公開先が変わったら、画面の状態は先に合わせる（Firestore の保存だけ失敗しても、古いボタンで逆の操作をさせない）
   async function recordStatus(v: Vehicle, fields: Record<string, unknown>, status: Vehicle['status']) {
     setVehicle((prev) => (prev ? { ...prev, status } : prev))
@@ -131,20 +128,29 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
 
   async function list(status: 'published' | 'sold') {
     // 直しは先に保存する（別の画面が先に保存していれば、保存は断られて何も変わらない）。そのあと公開先の版を確かめる
-    if (hasEdits && !(await saveEdits())) throw new Error('編集を保存できなかったので、公開していません。上の案内をご覧ください。')
+    let editRev = vehicle?.editRev ?? 0
+    if (hasEdits) {
+      const saved = await saveEdits()
+      if ('error' in saved) throw new Error(saved.error)
+      editRev = saved.editRev
+    }
     await checkVersion()
-    const { v, content } = await freshVehicle()
+    // 画面で見ていた版のままの時だけ公開する（ほかで直した中身を、見ないまま公開しない）
+    const v = await readVehicleAt(vehicleId ?? '', editRev)
+    const content = v.generatedContent
     if (!content) throw new Error('コンテンツがまだ生成されていません')
     const withAudio = status === 'published' ? await ensureAudio(v, content) : v
     const r = await listVehicle(
       // /lp-publish で作った音声は住所しか持たないので、そこから鍵を取る（使ってよいかは Worker が確かめる）
-      { vehicle: withAudio, content, status, expectedVersion: listingVersion ?? 0, audioKey: withAudio.audioKey ?? audioKeyFrom(withAudio.audioUrl ?? '') ?? undefined },
+      { vehicle: withAudio, content, status, expectedVersion: listingVersion ?? 0, expectedPricingVersion: pricingVersion, audioKey: withAudio.audioKey ?? audioKeyFrom(withAudio.audioUrl ?? '') ?? undefined },
       setPublishPhase,
     )
     setListingVersion(r.listingVersion)
     setNotice(r.notice ?? '')
     // 公開先の更新が済んでから画面と Firestore の状態を変える
-    await recordStatus(v, status === 'sold' ? { soldAt: serverTimestamp() } : { publishedAt: serverTimestamp() }, status)
+    // 公開中のまま書き出し直した時は、公開した日を変えない
+    const again = status === 'published' && vehicle?.status === 'published'
+    await recordStatus(v, status === 'sold' ? { soldAt: serverTimestamp() } : again ? {} : { publishedAt: serverTimestamp() }, status)
   }
 
   async function unlist(status: 'draft' | 'archived') {
@@ -168,6 +174,8 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
     const next = vehicle?.status === 'published' ? 'draft' : 'published'
     return run('保存中...', '公開処理中にエラーが発生しました', () => (next === 'published' ? list('published') : unlist('draft')))
   }
+  // 公開中のまま、今の車両データで書き出し直す（自動の道具が ?republish=1 で開いた時だけ使う。非公開の間を作らない）
+  const handleRepublish = () => run('保存中...', '公開処理中にエラーが発生しました', () => list('published'))
   const handleMarkSold = () => run('売約済みに変更中...', '売約済みへの変更中にエラーが発生しました', () => list('sold'))
   // 一覧から外すのは何度やっても同じ結果なので、失敗してももう一度押せばやり直せる
   const handleRestoreFromSold = () => run('一覧から外しています...', '下書きに戻せませんでした', () => unlist('draft'))
@@ -185,7 +193,7 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
   }
 
   return {
-    publishing, publishPhase, publishError, setPublishError, notice, setNotice, listingVersion,
-    reloadListing, handlePublish, handleMarkSold, handleRestoreFromSold, handleDelete,
+    publishing, publishPhase, publishError, setPublishError, notice, setNotice, listingVersion, setPricingVersion,
+    reloadListing, handlePublish, handleRepublish, handleMarkSold, handleRestoreFromSold, handleDelete,
   }
 }

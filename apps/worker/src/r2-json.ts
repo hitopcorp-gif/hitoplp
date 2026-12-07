@@ -69,6 +69,8 @@ type CasOptions<T, R> = {
   guardSlug?: string
   // ファイルが無い時は作らずに断る（一覧は移行で置く。無いまま1台だけの一覧を作らない）
   mustExist?: boolean
+  // 読んだ「後で」、書く前に毎回確かめる（やり直しの時も）。ConflictError を投げれば書かずに止まる
+  check?: () => Promise<void>
   sleep?: (ms: number) => Promise<void>
 }
 
@@ -87,6 +89,7 @@ export async function casUpdate<T, R>(bucket: R2Bucket, opts: CasOptions<T, R>):
       if (moves[opts.guardSlug]) throw new ConflictError(MOVED_MESSAGE)
     }
     if (!obj && opts.mustExist) throw new JsonUnreadableError(`${opts.key} がありません`)
+    await opts.check?.()
     const { doc: next, result, write = true } = opts.mutate(doc)
     if (!write) return result
     const onlyIf = obj ? { etagMatches: obj.etag } : new Headers({ 'If-None-Match': '*' })

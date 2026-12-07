@@ -10,6 +10,7 @@ import { BusyError, ConflictError, JsonUnreadableError } from './r2-json'
 import { applyAudioToListing, isPublishableAudio, MONEY_NOTICE, saveAudio, synthesize } from './audio'
 import { stripMoneyForSns } from './money'
 import { isoFromMs } from './jst'
+import { assertSeenVersions, parseSeenVersions, type SeenVersions } from './publish-version'
 import { SLUG_PATTERN } from './upload-policy'
 import { SITE } from './site'
 import { nowMs, type AppEnv } from './env'
@@ -41,10 +42,11 @@ adminRoutes.get('/api/lp-index/:slug', requireStaff, async (c) => {
     // 価格ファイルが壊れていても、公開・売約・非公開・片付けは止めない（案内の1行が出ないだけ）
     const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricing(c.env.IMAGES).catch(() => null)])
     const row = listing.doc.rows.find((r) => r.slug === slug)
-    if (!row) return c.json({ listingVersion: 0, status: null })
+    const pricingVersion = pricing ? pricing.doc.bySlug[slug]?.version ?? 0 : null // 公開の時に expectedPricingVersion で送り返す
+    if (!row) return c.json({ listingVersion: 0, status: null, pricingVersion })
     return c.json({
       listingVersion: row.listingVersion, status: row.status, vehicleId: row.vehicleId, htmlKey: row.htmlKey,
-      audioKey: row.audioKey ?? null, notice: pricing ? priceStopNotice(pricing.doc.bySlug[slug], row) : null,
+      audioKey: row.audioKey ?? null, notice: pricing ? priceStopNotice(pricing.doc.bySlug[slug], row) : null, pricingVersion,
     })
   } catch (e) {
     return failure(c, e)
@@ -53,7 +55,8 @@ adminRoutes.get('/api/lp-index/:slug', requireStaff, async (c) => {
 
 const STATUSES: ListingStatus[] = ['published', 'sold', 'draft', 'archived']
 
-function parseChange(raw: unknown): ListingChange | string {
+// seen: 公開・売約で画面が読んだ車両データと価格の版（publish-version.ts）
+function parseChange(raw: unknown): { ch: ListingChange; seen: SeenVersions | null } | string {
   if (!raw || typeof raw !== 'object') return 'body must be an object'
   const b = raw as Record<string, unknown>
   if (typeof b.slug !== 'string' || badSlug(b.slug)) return 'slug required'
@@ -80,19 +83,26 @@ function parseChange(raw: unknown): ListingChange | string {
   if ((ch.status === 'published' || ch.status === 'sold') && (!ch.entry || !ch.publishedSpec)) return 'entry and publishedSpec required to publish'
   if (b.audioKey !== undefined && typeof b.audioKey !== 'string') return 'audioKey must be a string'
   if (typeof b.audioKey === 'string') ch.audioKey = b.audioKey
-  return ch
+  if (ch.status !== 'published' && ch.status !== 'sold') return { ch, seen: null }
+  const seen = parseSeenVersions(b)
+  return seen ? { ch, seen } : 'stale-client'
 }
 
-// 公開・売約・非公開・片付け。読んだ版を付けて送る。違えば 409（R2 は変わらない）
+// 公開・売約・非公開・片付け。読んだ版を付けて送る。違えば 409（R2 は変わらない）。
+// 本文を書き出す公開・売約は、車両データ（expectedEditRev）と価格（expectedPricingVersion）の版も照らす
 adminRoutes.post('/api/lp-index', requireWritesOn, requireStaff, async (c) => {
-  const ch = parseChange(await jsonBody(c))
-  if (ch === 'stale-client') return c.json({ error: '他の画面で公開状態が変わりました。読み直してください。' }, 409)
-  if (typeof ch === 'string') return c.json({ error: ch }, 400)
+  const parsed = parseChange(await jsonBody(c))
+  if (parsed === 'stale-client') return c.json({ error: '他の画面で公開状態が変わりました。読み直してください。' }, 409)
+  if (typeof parsed === 'string') return c.json({ error: parsed }, 400)
+  const { ch, seen } = parsed
+  // 道具の鍵では車両データを読めず、版を確かめられない。公開は管理画面のログインからだけ受ける
+  if (seen && c.req.header('X-Admin-API-Key') !== undefined) return c.json({ error: '公開・売約は、管理画面の「公開する」「売約済み」から行ってください。' }, 403)
+  const check = seen ? () => assertSeenVersions(c.env, c.req.header('Authorization') ?? '', ch, seen) : undefined
   const now = nowMs()
   try {
     if (ch.htmlKey && !(await c.env.IMAGES.head(ch.htmlKey))) return c.json({ error: '本文が保存されていません。もう一度お試しください。' }, 400)
     if (ch.audioKey && !(await isPublishableAudio(c.env.IMAGES, ch.slug, ch.audioKey))) delete ch.audioKey // 確かめていない音声は付けない
-    const { row } = await updateListing(c.env.IMAGES, ch, isoFromMs(now))
+    const { row } = await updateListing(c.env.IMAGES, ch, isoFromMs(now), undefined, check)
     let notice: string | null = null
     if (row.status === 'published' || row.status === 'sold') {
       const flags = readFlags(c.env)

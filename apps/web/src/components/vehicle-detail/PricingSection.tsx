@@ -27,7 +27,7 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
   vehicleId: string
   basicInfo: CarBasicInfo
   published: boolean
-  onSaved: () => void
+  onSaved: (version: number) => void
 }) {
   const [form, setForm] = useState<PricingInput | null>(null)
   const [version, setVersion] = useState(0)
@@ -84,7 +84,7 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
       setOk(saved.shown === true ? '保存しました。サイトの価格も新しくなりました。'
         : saved.shown === false ? '保存しました。サイトでは「価格はお問い合わせください」のままです（ASK・項目の不足・登録月の期限切れ）。'
           : published ? '保存しました。' : '保存しました。公開した時にサイトへ出ます。')
-      onSaved()
+      onSaved(saved.entry.version)
     } catch (e) {
       setError(e instanceof Error ? e.message : '価格を保存できませんでした')
     } finally {

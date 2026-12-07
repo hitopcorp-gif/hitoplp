@@ -223,6 +223,7 @@ export async function updateListing(
   ch: ListingChange,
   nowIso: string,
   sleep?: (ms: number) => Promise<void>,
+  check?: () => Promise<void>, // 公開・売約の版の確かめ（publish-version.ts）
 ): Promise<ListingChangeResult> {
   return casUpdate(bucket, {
     key: LISTING_KEY,
@@ -231,6 +232,7 @@ export async function updateListing(
     guardSlug: ch.slug,
     mustExist: true,
     sleep,
+    check,
     mutate: (doc) => {
       const out = applyListingChange(doc, ch, nowIso)
       return { ...out, write: !out.result.noop }

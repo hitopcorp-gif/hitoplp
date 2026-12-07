@@ -10,6 +10,7 @@ export type ListingState = {
   vehicleId?: string
   audioKey?: string | null
   notice?: string | null
+  pricingVersion: number | null // 価格の版（まだ無ければ 0、価格ファイルを読めなければ null）
 }
 
 export type PublishedSpec = {
@@ -27,6 +28,8 @@ export type ListingChange = {
   slug: string
   vehicleId: string
   expectedVersion: number
+  expectedEditRev?: number // 公開・売約では必須
+  expectedPricingVersion?: number | null // 公開・売約では必須
   status: ListingStatus
   htmlKey?: string
   entry?: { name: string; nameJa: string; year: number; heroUrl: string }

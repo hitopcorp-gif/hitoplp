@@ -3,6 +3,7 @@ import app from '../index'
 import { resetJwksCacheForTest } from '../auth'
 import { setClockForTest } from '../env'
 import { LISTING_KEY } from '../listing'
+import { readPricing } from '../pricing'
 import { FakeR2Bucket, jwksFetcher, makeSigner, validClaims, type TestSigner } from './helpers'
 import { fixture, makeEnv, spec, WISH } from './seed'
 
@@ -11,7 +12,9 @@ export const NOW = Date.parse('2026-12-06T03:00:00Z')
 export const VID = `veh-${WISH.slice(0, 12)}`
 
 // 試験ごとに作り直す（beforeEach）。読む側は t.bucket のように使う
-export const t = { bucket: new FakeR2Bucket(), signer: null as unknown as TestSigner, ttsCalls: 0 }
+export const t = { bucket: new FakeR2Bucket(), signer: null as unknown as TestSigner, ttsCalls: 0,
+  // 偽の Firestore: 車両データの編集番号（null は番号の無い車）・返す状態・届いた要求
+  editRev: 0 as number | null, firestoreStatus: 200, firestoreCalls: [] as Array<{ url: string; authorization: string | null }> }
 
 export function setupAdminTests() {
 beforeEach(async () => {
@@ -23,13 +26,21 @@ beforeEach(async () => {
   await t.bucket.put(LISTING_KEY, JSON.stringify({ version: 1, rows: [] }))
   t.signer = await makeSigner()
   t.ttsCalls = 0
+  t.editRev = 0
+  t.firestoreStatus = 200
+  t.firestoreCalls = []
   const jwks = jwksFetcher(t.signer.jwks)
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
     if (url.includes('securetoken@system.gserviceaccount.com')) return jwks(url)
     if (url.startsWith('https://api.elevenlabs.io/')) {
       t.ttsCalls++
       return new Response(new Uint8Array([0x49, 0x44, 0x33, 1, 2, 3]), { headers: { 'content-type': 'audio/mpeg' } })
+    }
+    if (url.startsWith('https://firestore.googleapis.com/')) {
+      t.firestoreCalls.push({ url, authorization: new Headers(init?.headers).get('authorization') })
+      if (t.firestoreStatus !== 200) return new Response('{}', { status: t.firestoreStatus })
+      return Response.json({ name: `projects/hitoplp/databases/(default)/documents/vehiclesV2/${VID}`, ...(t.editRev === null ? {} : { fields: { editRev: { integerValue: String(t.editRev) } } }) })
     }
     throw new Error(`試験中は外へ通信しない: ${url}`)
   }))
@@ -49,6 +60,8 @@ export const env = (o: Record<string, string> = {}) => makeEnv(t.bucket, { ELEVE
 export const send = async (method: string, path: string, body?: unknown, headers?: Record<string, string>, e = env()) =>
   app.request(path, { method, headers: headers ?? (await auth()), ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) }, e)
 
+const pricingVersion = async () => (await readPricing(t.bucket.asR2()).catch(() => null))?.doc.bySlug[WISH]?.version ?? 0
+
 // 管理画面の公開・売約と同じ手順: 新しい名前に本文を書く → 読んだ版を付けて一覧を更新
 export async function putStatus(status: 'published' | 'sold' | 'draft' | 'archived', expectedVersion: number, html = fixture(WISH), over: Record<string, unknown> = {}) {
   const listed = status === 'published' || status === 'sold'
@@ -59,7 +72,8 @@ export async function putStatus(status: 'published' | 'sold' | 'draft' | 'archiv
   }
   return send('POST', '/api/lp-index', {
     slug: WISH, vehicleId: VID, expectedVersion, status,
-    ...(listed ? { htmlKey, entry: { name: 'Toyota Wish 1.8S', nameJa: 'トヨタ ウィッシュ 1.8S', year: 2009, heroUrl: '' }, publishedSpec: spec() } : {}),
+    ...(listed ? { htmlKey, entry: { name: 'Toyota Wish 1.8S', nameJa: 'トヨタ ウィッシュ 1.8S', year: 2009, heroUrl: '' }, publishedSpec: spec(),
+      expectedEditRev: t.editRev ?? 0, expectedPricingVersion: await pricingVersion() } : {}),
     ...over,
   })
 }
