@@ -158,7 +158,8 @@ adminRoutes.put('/api/pricing/:slug', requireWritesOn, requireStaff, async (c) =
   const spec = body?.currentSpec as { year?: unknown; hasRepairHistory?: unknown } | undefined
   try {
     const row = (await readListing(c.env.IMAGES).catch((e) => {
-      if (e instanceof JsonUnreadableError && !String(e.message).includes('がありません')) throw e
+      // 一覧がまだ無い時だけ先へ進む（読めない・届かない時は止める）
+      if (!(e instanceof JsonUnreadableError) || !String(e.message).includes('がありません')) throw e
       return null
     }))?.doc.rows.find((r) => r.slug === slug) ?? null
     // 価格を保存した時の年式・修復歴（公開中なら本文の仕様欄の値、下書きなら今の基本情報）

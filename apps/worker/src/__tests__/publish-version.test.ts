@@ -174,3 +174,19 @@ describe('価格が一時的に読めない時の読み込み', () => {
     expect((await putStatus('draft', 1)).status).toBe(200)
   })
 })
+
+describe('一覧の本文を読めない時の価格の保存', () => {
+  it('一覧が無いのではなく読めない時は、価格を保存しない', async () => {
+    await putStatus('published', 0)
+    const get = t.bucket.get.bind(t.bucket)
+    t.bucket.get = async (key: string) => {
+      const o = await get(key)
+      if (key === LISTING_KEY && o) return Object.assign(Object.create(o), { text: async () => { throw new Error('read failed') } })
+      return o
+    }
+    const { version: _v, updatedAt: _u, pricedSpec: _p, ...p } = pricing(VID)
+    const res = await send('PUT', `/api/pricing/${WISH}`, { ...p, expectedVersion: 0, currentSpec: { year: 2009, hasRepairHistory: false } })
+    expect(res.status).not.toBe(200)
+    expect(t.bucket.objects.has(PRICING_KEY)).toBe(false)
+  })
+})
