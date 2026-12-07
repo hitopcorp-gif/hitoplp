@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
-    "hono": "^4.7.4"
+    "hono": "^4.13.23"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250317.0",
