@@ -26,8 +26,15 @@ export function parseSeenVersions(b: Record<string, unknown>): SeenVersions | nu
 // その車の価格の版（まだ無ければ 0、価格ファイルを読めなければ null）。読み込みの窓口と公開の確かめで同じ式を使う
 export const pricingVersionOf = (pricing: PricingDoc | null, slug: string): number | null => (pricing ? pricing.bySlug[slug]?.version ?? 0 : null)
 
+// 価格ファイルが壊れている時だけ null。R2 に届かないなど一時的な失敗は投げる（null どうしの照合で通さない）
+export const readPricingOrBroken = (bucket: R2Bucket) =>
+  readPricing(bucket).catch((e: unknown) => {
+    if (e instanceof JsonUnreadableError) return null
+    throw e
+  })
+
 export async function readPricingVersion(bucket: R2Bucket, slug: string): Promise<number | null> {
-  return pricingVersionOf((await readPricing(bucket).catch(() => null))?.doc ?? null, slug)
+  return pricingVersionOf((await readPricingOrBroken(bucket))?.doc ?? null, slug)
 }
 
 // 押した人のログインで読む（Worker は Firestore の鍵を持たない。読めるかどうかは firestore.rules が決める）
@@ -55,9 +62,8 @@ async function readEditRev(projectId: string, authorization: string, vehicleId: 
 export async function assertSeenVersions(
   env: Env, authorization: string, target: { slug: string; vehicleId: string }, seen: SeenVersions,
 ): Promise<void> {
-  const [editRev, pricingVersion] = await Promise.all([
-    readEditRev(env.FIREBASE_PROJECT_ID, authorization, target.vehicleId),
-    readPricingVersion(env.IMAGES, target.slug),
-  ])
-  if (editRev !== seen.editRev || pricingVersion !== seen.pricingVersion) throw new ConflictError(EDITED_ELSEWHERE_MESSAGE)
+  // 時間のかかる車両データを先に、価格の版は一覧を書く直前に読む（照合と書き込みの間を短くする）
+  const editRev = await readEditRev(env.FIREBASE_PROJECT_ID, authorization, target.vehicleId)
+  if (editRev !== seen.editRev) throw new ConflictError(EDITED_ELSEWHERE_MESSAGE)
+  if ((await readPricingVersion(env.IMAGES, target.slug)) !== seen.pricingVersion) throw new ConflictError(EDITED_ELSEWHERE_MESSAGE)
 }

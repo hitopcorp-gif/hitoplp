@@ -10,7 +10,7 @@ import { BusyError, ConflictError, JsonUnreadableError } from './r2-json'
 import { applyAudioToListing, isPublishableAudio, MONEY_NOTICE, saveAudio, synthesize } from './audio'
 import { stripMoneyForSns } from './money'
 import { isoFromMs } from './jst'
-import { assertSeenVersions, parseSeenVersions, pricingVersionOf, type SeenVersions } from './publish-version'
+import { assertSeenVersions, parseSeenVersions, pricingVersionOf, readPricingOrBroken, type SeenVersions } from './publish-version'
 import { SLUG_PATTERN } from './upload-policy'
 import { SITE } from './site'
 import { nowMs, type AppEnv } from './env'
@@ -40,7 +40,7 @@ adminRoutes.get('/api/lp-index/:slug', requireStaff, async (c) => {
   if (badSlug(slug)) return c.json({ error: 'bad slug' }, 400)
   try {
     // 価格ファイルが壊れていても、公開・売約・非公開・片付けは止めない（案内の1行が出ないだけ）
-    const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricing(c.env.IMAGES).catch(() => null)])
+    const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricingOrBroken(c.env.IMAGES)])
     const row = listing.doc.rows.find((r) => r.slug === slug)
     const pricingVersion = pricingVersionOf(pricing?.doc ?? null, slug) // 公開の時に expectedPricingVersion で送り返す
     if (!row) return c.json({ listingVersion: 0, status: null, pricingVersion })

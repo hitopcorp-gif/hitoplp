@@ -32,7 +32,10 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
   const [publishError, setPublishError] = useState('')
   const [notice, setNotice] = useState('')
   const [listingVersion, setListingVersion] = useState<number | null>(null)
-  const [pricingVersion, setPricingVersion] = useState<number | null>(null) // 読んだ（か、この画面で保存した）価格の版
+  // 価格の版: 開いた時に一覧の窓口で読んだ版と、価格欄で読んだ（か保存した）版。価格欄を開いた後は、画面に出ている価格欄の版で照らす
+  const [listedPricingVersion, setListedPricingVersion] = useState<number | null>(null)
+  const [fieldPricingVersion, setPricingVersion] = useState<number | null>(null)
+  const pricingVersion = fieldPricingVersion ?? listedPricingVersion
   const slug = vehicle?.slug
   const vehicleId = vehicle?.id
   const statusRef = useRef(vehicle?.status)
@@ -48,7 +51,7 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
       // （片付けは Firestore だけで済み、公開しようとすれば Worker が「別の車が使っています」で断る）
       const mine = !s.vehicleId || s.vehicleId === vehicleId
       setListingVersion(mine ? s.listingVersion : 0)
-      setPricingVersion(s.pricingVersion)
+      setListedPricingVersion(s.pricingVersion)
       setNotice(s.notice ?? '')
       // 状態の正は一覧。前の操作が「公開先は済んだが Firestore の保存だけ失敗」で終わっていても、
       // ボタンは一覧の状態で動くように画面を合わせ、Firestore も直しておく

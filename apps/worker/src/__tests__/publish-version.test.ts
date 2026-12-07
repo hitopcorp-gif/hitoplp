@@ -145,3 +145,16 @@ describe('公開中のまま書き出し直す（?republish=1）と、本文の�
     expect(t.bucket.objects.get(key)!.etag).toBe(before)
   })
 })
+
+describe('価格ファイルの読み取りの失敗', () => {
+  it('壊れている時だけ null。R2 に届かない一時的な失敗では公開しない', async () => {
+    const before = listingEtag()
+    const get = t.bucket.get.bind(t.bucket)
+    t.bucket.get = async (key: string) => {
+      if (key === PRICING_KEY) throw new Error('R2 network error')
+      return get(key)
+    }
+    expect((await putStatus('published', 0, html, { expectedPricingVersion: null })).status).not.toBe(200)
+    expect(listingEtag()).toBe(before)
+  })
+})
