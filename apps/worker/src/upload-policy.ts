@@ -13,6 +13,7 @@ export type UploadRule = {
   maxBytes: number
   storeAs?: string      // 保存する content-type を固定する時
   allowEmpty?: boolean
+  createOnly?: boolean  // 同じ名前があれば書かない（配信中の本文を、版の確かめを通さずに差し替えさせない）
 }
 
 const RULES: Array<{ pattern: RegExp; rule: UploadRule }> = [
@@ -41,7 +42,7 @@ const RULES: Array<{ pattern: RegExp; rule: UploadRule }> = [
   // 旧い名前 lp/{slug}.html へは誰も書けない（旧管理画面の公開・売約は書く前に 400 で断られる）
   {
     pattern: new RegExp(`^lp/${SLUG}/\\d{1,9}-[a-z0-9]{4,32}\\.html$`),
-    rule: { contentTypes: ['text/html'], maxBytes: 5 * MB, storeAs: 'text/html; charset=utf-8' },
+    rule: { contentTypes: ['text/html'], maxBytes: 5 * MB, storeAs: 'text/html; charset=utf-8', createOnly: true },
   },
 ]
 

@@ -5,7 +5,8 @@ import type { CarBasicInfo, CarPhoto, GeneratedContent, Vehicle } from '@/types'
 
 // 公開・売約・非公開・片付けの公開先側（R2 の本文と一覧）。
 // 本文は配信中のファイルを上書きせず、毎回 lp/{slug}/{送る版+1}-{乱数}.html に書いてから、
-// 読んだ版（expectedVersion）を付けて一覧を更新する。違えば Worker が 409 で断り、何も変わらない。
+// 読んだ版（一覧 expectedVersion・車両データ expectedEditRev・価格 expectedPricingVersion）を付けて一覧を更新する。
+// どれかが違えば Worker が 409 で断り、公開ページは何も変わらない。
 
 function randomPart(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8))
@@ -35,7 +36,9 @@ export type ListInput = {
   content: GeneratedContent
   status: 'published' | 'sold'
   expectedVersion: number
+  expectedPricingVersion: number | null | undefined // undefined: 価格の版を読めていない（Worker が 409 で断る）
   audioKey?: string
+  republish?: boolean
 }
 
 export async function listVehicle(input: ListInput, onPhase: (t: string) => void) {
@@ -50,11 +53,14 @@ export async function listVehicle(input: ListInput, onPhase: (t: string) => void
     slug: vehicle.slug,
     vehicleId: vehicle.id,
     expectedVersion,
+    expectedEditRev: vehicle.editRev ?? 0, // この本文を作った車両データの版
+    expectedPricingVersion: input.expectedPricingVersion,
     status,
     htmlKey,
     entry: { name: vehicle.basicInfo.name, nameJa: content.nameJa ?? '', year: vehicle.basicInfo.year, heroUrl: heroUrlOf(vehicle.photos) },
     publishedSpec: specOf(vehicle.basicInfo),
     ...(input.audioKey ? { audioKey: input.audioKey } : {}),
+    ...(input.republish ? { republish: true } : {}),
   })
 }
 

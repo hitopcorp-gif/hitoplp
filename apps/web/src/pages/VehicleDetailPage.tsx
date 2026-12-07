@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
@@ -15,7 +15,7 @@ import { EditTab } from '@/components/vehicle-detail/EditTab'
 import { AudioTab } from '@/components/vehicle-detail/AudioTab'
 import { useAdminAudio } from '@/components/vehicle-detail/useAdminAudio'
 import { PricingSection } from '@/components/vehicle-detail/PricingSection'
-import { useStockActions } from '@/components/vehicle-detail/useStockActions'
+import { useStockActions, type SaveResult } from '@/components/vehicle-detail/useStockActions'
 import { saveVehicleEdits } from '@/lib/vehicle-save'
 import { refreshLegacySns, type SnsRefresh } from '@/lib/sns-text'
 import { LP_PUBLIC_BASE, LP_PUBLIC_LABEL } from '@/lib/utils'
@@ -28,6 +28,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 export function VehicleDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [vehicle, setVehicle] = useState<Vehicle | null>(null)
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState<'preview' | 'edit' | 'audio' | 'sns'>('preview')
@@ -66,13 +67,17 @@ export function VehicleDetailPage() {
   }
   const hasEdits = dirty.content || dirty.detailPhotoUrls || dirty.basicInfo || dirty.photos
   const {
-    publishing, publishPhase, publishError, notice, setNotice, listingVersion,
-    handlePublish, handleMarkSold, handleRestoreFromSold, handleDelete,
+    publishing, publishPhase, publishError, notice, setNotice, listingVersion, setPricingVersion,
+    handlePublish, handleRepublish, handleMarkSold, handleRestoreFromSold, handleDelete,
   } = useStockActions({
     id, vehicle, setVehicle, hasEdits,
     saveEdits: () => handleSaveEdit(),
     onArchived: () => navigate('/'),
   })
+
+  // 自動の道具が公開中の車を書き出し直す時の開き方（/vehicle/{id}?republish=1）。普段の画面では「非公開にする」のまま
+  // 公開中でない車では押せない（道具が下書きを新しく公開しない）
+  const republish = searchParams.get('republish') === '1'
 
   // SNS の投稿文を価格なしで作り直した後、車両データと編集中の本文の両方を同じ中身にする
   // （本文タブの保存で旧い投稿文に戻さない。本文に保存していない直しがある時は、それを残したまま投稿文だけ合わせる）
@@ -105,9 +110,9 @@ export function VehicleDetailPage() {
     }
   }
 
-  // 変えた項目だけを保存する。保存できたら true（公開の前の保存が失敗したら、公開に進まない）
-  async function handleSaveEdit(): Promise<boolean> {
-    if (!id) return false
+  // 変えた項目だけを保存する。公開の前の保存が失敗したら、公開に進まない
+  async function handleSaveEdit(): Promise<SaveResult> {
+    if (!id) return { error: '保存に失敗しました' }
     setSaving(true)
     setSaveError('')
     setSaveOk(false)
@@ -146,10 +151,11 @@ export function VehicleDetailPage() {
 
       setSaveOk(true)
       setTimeout(() => setSaveOk(false), 2500)
-      return true
+      return { editRev }
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : '保存に失敗しました')
-      return false
+      const error = e instanceof Error ? e.message : '保存に失敗しました'
+      setSaveError(error)
+      return { error }
     } finally {
       setSaving(false)
     }
@@ -217,12 +223,12 @@ export function VehicleDetailPage() {
                 売約済み
               </Button>
               <Button
-                variant={vehicle.status === 'published' ? 'secondary' : 'default'}
+                variant={vehicle.status === 'published' && !republish ? 'secondary' : 'default'}
                 size="sm"
-                onClick={handlePublish}
-                disabled={publishing || !vehicle.generatedContent}
+                onClick={republish ? handleRepublish : handlePublish}
+                disabled={publishing || !vehicle.generatedContent || (republish && vehicle.status !== 'published')}
               >
-                {publishing ? '処理中...' : vehicle.status === 'published' ? '非公開にする' : '公開する'}
+                {publishing ? '処理中...' : republish ? (vehicle.status === 'published' ? '公開する' : '公開中ではありません') : vehicle.status === 'published' ? '非公開にする' : '公開する'}
               </Button>
             </>
           )}
@@ -318,7 +324,8 @@ export function VehicleDetailPage() {
                 vehicleId={vehicle.id}
                 basicInfo={editedBasicInfo ?? vehicle.basicInfo}
                 published={listingVersion !== null && (vehicle.status === 'published' || vehicle.status === 'sold')}
-                onSaved={() => setNotice('')}
+                onLoaded={setPricingVersion}
+                onSaved={(version) => { setNotice(''); setPricingVersion(version) }}
               />
             }
             content={editedContent}
@@ -354,7 +361,8 @@ export function VehicleDetailPage() {
         )}
 
         {tab === 'sns' && vehicle.generatedContent && (
-          <SnsTab vehicle={vehicle} vehicleId={id!} onSnsRefreshed={applySnsRefresh} />
+          <SnsTab vehicle={vehicle} vehicleId={id!} onSnsRefreshed={applySnsRefresh}
+            onOgpSaved={(ogpImageUrl, editRev) => setVehicle((prev) => (prev ? { ...prev, ogpImageUrl, editRev } : prev))} />
         )}
       </main>
 
@@ -426,7 +434,9 @@ export function VehicleDetailPage() {
 }
 
 
-function SnsTab({ vehicle, vehicleId, onSnsRefreshed }: { vehicle: Vehicle; vehicleId: string; onSnsRefreshed: (r: SnsRefresh) => void }) {
+function SnsTab({ vehicle, vehicleId, onSnsRefreshed, onOgpSaved }: {
+  vehicle: Vehicle; vehicleId: string; onSnsRefreshed: (r: SnsRefresh) => void; onOgpSaved: (url: string, editRev: number) => void
+}) {
   const content = vehicle.generatedContent!
   const [reelPhase, setReelPhase] = useState('')
   const [reelError, setReelError] = useState('')
@@ -574,8 +584,10 @@ function SnsTab({ vehicle, vehicleId, onSnsRefreshed }: { vehicle: Vehicle; vehi
     setGeneratingOgp(true)
     try {
       const url = await generateOgpImage(heroUrl, vehicle.slug, vehicle.basicInfo.name)
+      // OGP画像は公開ページの og:image に入るので、編集番号つきで保存する（公開の版の確かめに含める）
+      const editRev = await saveVehicleEdits(vehicleId, vehicle.editRev ?? 0, { ogpImageUrl: url })
       setOgpImageUrl(url)
-      await updateDoc(doc(db, VEHICLES, vehicleId), { ogpImageUrl: url })
+      onOgpSaved(url, editRev)
     } catch (e) {
       console.error('OGP image error:', e)
     } finally {

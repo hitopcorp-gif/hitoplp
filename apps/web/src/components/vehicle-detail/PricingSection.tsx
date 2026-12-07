@@ -22,12 +22,13 @@ function Field({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved }: {
+export function PricingSection({ slug, vehicleId, basicInfo, published, onLoaded, onSaved }: {
   slug: string
   vehicleId: string
   basicInfo: CarBasicInfo
   published: boolean
-  onSaved: () => void
+  onLoaded: (version: number) => void // 価格欄に出した版（公開の時はこの版で照らす）
+  onSaved: (version: number) => void
 }) {
   const [form, setForm] = useState<PricingInput | null>(null)
   const [version, setVersion] = useState(0)
@@ -48,6 +49,7 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
       const init = initialPricing(entry, basicInfo)
       setForm(init)
       setVersion(entry?.version ?? 0)
+      onLoaded(entry?.version ?? 0)
       setTotal(init.totalPriceYen ? String(init.totalPriceYen) : '')
       setBody(init.bodyPriceYen ? String(init.bodyPriceYen) : '')
     }).catch((e: unknown) => alive && setError(e instanceof Error ? e.message : '価格を読めませんでした'))
@@ -84,7 +86,7 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
       setOk(saved.shown === true ? '保存しました。サイトの価格も新しくなりました。'
         : saved.shown === false ? '保存しました。サイトでは「価格はお問い合わせください」のままです（ASK・項目の不足・登録月の期限切れ）。'
           : published ? '保存しました。' : '保存しました。公開した時にサイトへ出ます。')
-      onSaved()
+      onSaved(saved.entry.version)
     } catch (e) {
       setError(e instanceof Error ? e.message : '価格を保存できませんでした')
     } finally {
