@@ -1,5 +1,5 @@
 import { ConflictError, JsonUnreadableError } from './r2-json'
-import { readPricing } from './pricing'
+import { readPricing, type PricingDoc } from './pricing'
 import type { Env } from './env'
 
 // ── 公開・売約の前の、版の確かめ ──
@@ -23,10 +23,11 @@ export function parseSeenVersions(b: Record<string, unknown>): SeenVersions | nu
   return { editRev, pricingVersion }
 }
 
-// その車の価格の版（まだ無ければ 0、読めなければ null）
+// その車の価格の版（まだ無ければ 0、価格ファイルを読めなければ null）。読み込みの窓口と公開の確かめで同じ式を使う
+export const pricingVersionOf = (pricing: PricingDoc | null, slug: string): number | null => (pricing ? pricing.bySlug[slug]?.version ?? 0 : null)
+
 export async function readPricingVersion(bucket: R2Bucket, slug: string): Promise<number | null> {
-  const pricing = await readPricing(bucket).catch(() => null)
-  return pricing ? pricing.doc.bySlug[slug]?.version ?? 0 : null
+  return pricingVersionOf((await readPricing(bucket).catch(() => null))?.doc ?? null, slug)
 }
 
 // 押した人のログインで読む（Worker は Firestore の鍵を持たない。読めるかどうかは firestore.rules が決める）

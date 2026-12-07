@@ -76,7 +76,8 @@ export function VehicleDetailPage() {
   })
 
   // 自動の道具が公開中の車を書き出し直す時の開き方（/vehicle/{id}?republish=1）。普段の画面では「非公開にする」のまま
-  const republish = vehicle?.status === 'published' && searchParams.get('republish') === '1'
+  // 公開中でない車では押せない（道具が下書きを新しく公開しない）
+  const republish = searchParams.get('republish') === '1'
 
   // SNS の投稿文を価格なしで作り直した後、車両データと編集中の本文の両方を同じ中身にする
   // （本文タブの保存で旧い投稿文に戻さない。本文に保存していない直しがある時は、それを残したまま投稿文だけ合わせる）
@@ -225,9 +226,9 @@ export function VehicleDetailPage() {
                 variant={vehicle.status === 'published' && !republish ? 'secondary' : 'default'}
                 size="sm"
                 onClick={republish ? handleRepublish : handlePublish}
-                disabled={publishing || !vehicle.generatedContent}
+                disabled={publishing || !vehicle.generatedContent || (republish && vehicle.status !== 'published')}
               >
-                {publishing ? '処理中...' : vehicle.status === 'published' && !republish ? '非公開にする' : '公開する'}
+                {publishing ? '処理中...' : republish ? (vehicle.status === 'published' ? '公開する' : '公開中ではありません') : vehicle.status === 'published' ? '非公開にする' : '公開する'}
               </Button>
             </>
           )}
@@ -323,6 +324,7 @@ export function VehicleDetailPage() {
                 vehicleId={vehicle.id}
                 basicInfo={editedBasicInfo ?? vehicle.basicInfo}
                 published={listingVersion !== null && (vehicle.status === 'published' || vehicle.status === 'sold')}
+                onLoaded={setPricingVersion}
                 onSaved={(version) => { setNotice(''); setPricingVersion(version) }}
               />
             }
@@ -359,7 +361,8 @@ export function VehicleDetailPage() {
         )}
 
         {tab === 'sns' && vehicle.generatedContent && (
-          <SnsTab vehicle={vehicle} vehicleId={id!} onSnsRefreshed={applySnsRefresh} />
+          <SnsTab vehicle={vehicle} vehicleId={id!} onSnsRefreshed={applySnsRefresh}
+            onOgpSaved={(ogpImageUrl, editRev) => setVehicle((prev) => (prev ? { ...prev, ogpImageUrl, editRev } : prev))} />
         )}
       </main>
 
@@ -431,7 +434,9 @@ export function VehicleDetailPage() {
 }
 
 
-function SnsTab({ vehicle, vehicleId, onSnsRefreshed }: { vehicle: Vehicle; vehicleId: string; onSnsRefreshed: (r: SnsRefresh) => void }) {
+function SnsTab({ vehicle, vehicleId, onSnsRefreshed, onOgpSaved }: {
+  vehicle: Vehicle; vehicleId: string; onSnsRefreshed: (r: SnsRefresh) => void; onOgpSaved: (url: string, editRev: number) => void
+}) {
   const content = vehicle.generatedContent!
   const [reelPhase, setReelPhase] = useState('')
   const [reelError, setReelError] = useState('')
@@ -579,8 +584,10 @@ function SnsTab({ vehicle, vehicleId, onSnsRefreshed }: { vehicle: Vehicle; vehi
     setGeneratingOgp(true)
     try {
       const url = await generateOgpImage(heroUrl, vehicle.slug, vehicle.basicInfo.name)
+      // OGP画像は公開ページの og:image に入るので、編集番号つきで保存する（公開の版の確かめに含める）
+      const editRev = await saveVehicleEdits(vehicleId, vehicle.editRev ?? 0, { ogpImageUrl: url })
       setOgpImageUrl(url)
-      await updateDoc(doc(db, VEHICLES, vehicleId), { ogpImageUrl: url })
+      onOgpSaved(url, editRev)
     } catch (e) {
       console.error('OGP image error:', e)
     } finally {

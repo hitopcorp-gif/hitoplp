@@ -38,6 +38,7 @@ export type ListInput = {
   expectedVersion: number
   expectedPricingVersion: number | null
   audioKey?: string
+  republish?: boolean
 }
 
 export async function listVehicle(input: ListInput, onPhase: (t: string) => void) {
@@ -59,6 +60,7 @@ export async function listVehicle(input: ListInput, onPhase: (t: string) => void
     entry: { name: vehicle.basicInfo.name, nameJa: content.nameJa ?? '', year: vehicle.basicInfo.year, heroUrl: heroUrlOf(vehicle.photos) },
     publishedSpec: specOf(vehicle.basicInfo),
     ...(input.audioKey ? { audioKey: input.audioKey } : {}),
+    ...(input.republish ? { republish: true } : {}),
   })
 }
 

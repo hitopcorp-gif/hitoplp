@@ -4,7 +4,7 @@ import { db } from '@/lib/firebase'
 import { VEHICLES } from '@/lib/collections'
 import { audioKeyFrom, getListingState, synthesizeAudio } from '@/lib/stock-api'
 import { listVehicle, unlistVehicle } from '@/lib/publish'
-import { readVehicleAt } from '@/lib/vehicle-save'
+import { EDITED_ELSEWHERE, readVehicleAt } from '@/lib/vehicle-save'
 import type { GeneratedContent, Vehicle } from '@/types'
 
 // 公開・売約・非公開・削除（片付け）。ボタンと手順は今のまま、裏で「読んだ版」を付けて送る。
@@ -126,12 +126,13 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
     }
   }
 
-  async function list(status: 'published' | 'sold') {
+  async function list(status: 'published' | 'sold', republish = false) {
     // 直しは先に保存する（別の画面が先に保存していれば、保存は断られて何も変わらない）。そのあと公開先の版を確かめる
     let editRev = vehicle?.editRev ?? 0
     if (hasEdits) {
       const saved = await saveEdits()
-      if ('error' in saved) throw new Error(saved.error)
+      // ほかで直された時はその1文を、ほかの失敗は今までの文を出す
+      if ('error' in saved) throw new Error(saved.error.startsWith(EDITED_ELSEWHERE) ? saved.error : '編集を保存できなかったので、公開していません。もう一度お試しください。')
       editRev = saved.editRev
     }
     await checkVersion()
@@ -142,14 +143,14 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
     const withAudio = status === 'published' ? await ensureAudio(v, content) : v
     const r = await listVehicle(
       // /lp-publish で作った音声は住所しか持たないので、そこから鍵を取る（使ってよいかは Worker が確かめる）
-      { vehicle: withAudio, content, status, expectedVersion: listingVersion ?? 0, expectedPricingVersion: pricingVersion, audioKey: withAudio.audioKey ?? audioKeyFrom(withAudio.audioUrl ?? '') ?? undefined },
+      { vehicle: withAudio, content, status, expectedVersion: listingVersion ?? 0, expectedPricingVersion: pricingVersion, republish, audioKey: withAudio.audioKey ?? audioKeyFrom(withAudio.audioUrl ?? '') ?? undefined },
       setPublishPhase,
     )
     setListingVersion(r.listingVersion)
     setNotice(r.notice ?? '')
     // 公開先の更新が済んでから画面と Firestore の状態を変える
     // 公開中のまま書き出し直した時は、公開した日を変えない
-    const again = status === 'published' && vehicle?.status === 'published'
+    const again = republish
     await recordStatus(v, status === 'sold' ? { soldAt: serverTimestamp() } : again ? {} : { publishedAt: serverTimestamp() }, status)
   }
 
@@ -175,7 +176,7 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
     return run('保存中...', '公開処理中にエラーが発生しました', () => (next === 'published' ? list('published') : unlist('draft')))
   }
   // 公開中のまま、今の車両データで書き出し直す（自動の道具が ?republish=1 で開いた時だけ使う。非公開の間を作らない）
-  const handleRepublish = () => run('保存中...', '公開処理中にエラーが発生しました', () => list('published'))
+  const handleRepublish = () => run('保存中...', '公開処理中にエラーが発生しました', () => list('published', true))
   const handleMarkSold = () => run('売約済みに変更中...', '売約済みへの変更中にエラーが発生しました', () => list('sold'))
   // 一覧から外すのは何度やっても同じ結果なので、失敗してももう一度押せばやり直せる
   const handleRestoreFromSold = () => run('一覧から外しています...', '下書きに戻せませんでした', () => unlist('draft'))

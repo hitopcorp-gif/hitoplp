@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PRICING_KEY } from '../pricing'
 import { LISTING_KEY } from '../listing'
 import { ADMIN_KEY, fixture, listingOf, pricing, WISH } from './seed'
-import { putStatus, send, setupAdminTests, t, VID } from './admin-setup'
+import { auth, putStatus, send, setupAdminTests, t, VID } from './admin-setup'
 
 setupAdminTests()
 
@@ -123,5 +123,25 @@ describe('公開の版の確かめ', () => {
     expect((await state()).pricingVersion).toBeNull()
     expect((await putStatus('published', 1, html, { expectedPricingVersion: 3 })).status).toBe(409)
     expect((await putStatus('published', 1, html, { expectedPricingVersion: null })).status).toBe(200)
+  })
+})
+
+describe('公開中のまま書き出し直す（?republish=1）と、本文の上書き', () => {
+  it('公開中なら通る。下書き・売約の車は 409 で、新しく公開しない', async () => {
+    expect((await putStatus('published', 0, html, { republish: true })).status).toBe(409)
+    expect((await putStatus('published', 0)).status).toBe(200)
+    expect((await putStatus('published', 1, html, { republish: true })).status).toBe(200)
+    expect((await putStatus('sold', 2)).status).toBe(200)
+    expect((await putStatus('published', 3, html, { republish: true })).status).toBe(409)
+    expect((await listingOf(t.bucket)).rows[0]).toMatchObject({ status: 'sold', listingVersion: 3 })
+  })
+
+  it('配信中の本文と同じ名前へは上げ直せない（版の確かめを通さずに中身を替えさせない）', async () => {
+    await putStatus('published', 0)
+    const key = (await listingOf(t.bucket)).rows[0].htmlKey
+    const before = t.bucket.objects.get(key)!.etag
+    const res = await send('PUT', `/api/upload/${key}`, '<html>差し替え</html>', { ...(await auth()), 'content-type': 'text/html' })
+    expect(res.status).toBe(409)
+    expect(t.bucket.objects.get(key)!.etag).toBe(before)
   })
 })

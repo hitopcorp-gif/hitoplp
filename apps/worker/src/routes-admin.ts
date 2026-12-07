@@ -10,7 +10,7 @@ import { BusyError, ConflictError, JsonUnreadableError } from './r2-json'
 import { applyAudioToListing, isPublishableAudio, MONEY_NOTICE, saveAudio, synthesize } from './audio'
 import { stripMoneyForSns } from './money'
 import { isoFromMs } from './jst'
-import { assertSeenVersions, parseSeenVersions, type SeenVersions } from './publish-version'
+import { assertSeenVersions, parseSeenVersions, pricingVersionOf, type SeenVersions } from './publish-version'
 import { SLUG_PATTERN } from './upload-policy'
 import { SITE } from './site'
 import { nowMs, type AppEnv } from './env'
@@ -42,7 +42,7 @@ adminRoutes.get('/api/lp-index/:slug', requireStaff, async (c) => {
     // 価格ファイルが壊れていても、公開・売約・非公開・片付けは止めない（案内の1行が出ないだけ）
     const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricing(c.env.IMAGES).catch(() => null)])
     const row = listing.doc.rows.find((r) => r.slug === slug)
-    const pricingVersion = pricing ? pricing.doc.bySlug[slug]?.version ?? 0 : null // 公開の時に expectedPricingVersion で送り返す
+    const pricingVersion = pricingVersionOf(pricing?.doc ?? null, slug) // 公開の時に expectedPricingVersion で送り返す
     if (!row) return c.json({ listingVersion: 0, status: null, pricingVersion })
     return c.json({
       listingVersion: row.listingVersion, status: row.status, vehicleId: row.vehicleId, htmlKey: row.htmlKey,
@@ -83,6 +83,7 @@ function parseChange(raw: unknown): { ch: ListingChange; seen: SeenVersions | nu
   if ((ch.status === 'published' || ch.status === 'sold') && (!ch.entry || !ch.publishedSpec)) return 'entry and publishedSpec required to publish'
   if (b.audioKey !== undefined && typeof b.audioKey !== 'string') return 'audioKey must be a string'
   if (typeof b.audioKey === 'string') ch.audioKey = b.audioKey
+  if (b.republish === true) ch.onlyIfPublished = true
   if (ch.status !== 'published' && ch.status !== 'sold') return { ch, seen: null }
   const seen = parseSeenVersions(b)
   return seen ? { ch, seen } : 'stale-client'

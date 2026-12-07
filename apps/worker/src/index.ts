@@ -38,7 +38,9 @@ app.put('/api/upload/:key{.+}', requireWritesOn, requireStaff, async (c) => {
   const storeAs = storedContentType(rule, contentType, new Uint8Array(body, 0, Math.min(16, body.byteLength)))
   if (!storeAs) return c.json({ error: `body does not look like ${contentType}` }, 415)
 
-  await c.env.IMAGES.put(key, body, { httpMetadata: { contentType: storeAs } })
+  const onlyIf = rule.createOnly ? new Headers({ 'If-None-Match': '*' }) : undefined
+  const written = await c.env.IMAGES.put(key, body, { httpMetadata: { contentType: storeAs }, ...(onlyIf ? { onlyIf } : {}) })
+  if (!written) return c.json({ error: 'この名前の本文はもうあります。画面を読み直して、もう一度お試しください。' }, 409)
   return c.json({ key, url: `/api/image/${key}` })
 })
 

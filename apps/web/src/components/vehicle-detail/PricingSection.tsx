@@ -22,11 +22,12 @@ function Field({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved }: {
+export function PricingSection({ slug, vehicleId, basicInfo, published, onLoaded, onSaved }: {
   slug: string
   vehicleId: string
   basicInfo: CarBasicInfo
   published: boolean
+  onLoaded: (version: number) => void // 価格欄に出した版（公開の時はこの版で照らす）
   onSaved: (version: number) => void
 }) {
   const [form, setForm] = useState<PricingInput | null>(null)
@@ -48,6 +49,7 @@ export function PricingSection({ slug, vehicleId, basicInfo, published, onSaved 
       const init = initialPricing(entry, basicInfo)
       setForm(init)
       setVersion(entry?.version ?? 0)
+      onLoaded(entry?.version ?? 0)
       setTotal(init.totalPriceYen ? String(init.totalPriceYen) : '')
       setBody(init.bodyPriceYen ? String(init.bodyPriceYen) : '')
     }).catch((e: unknown) => alive && setError(e instanceof Error ? e.message : '価格を読めませんでした'))

@@ -35,6 +35,7 @@ export type ListingChange = {
   entry?: { name: string; nameJa: string; year: number; heroUrl: string }
   publishedSpec?: PublishedSpec
   audioKey?: string
+  republish?: boolean // 公開中のまま書き出し直す（公開中でなければ Worker が 409）
 }
 
 // 断られた時の文（409 は「読み直してください」の1文をそのまま出す）

@@ -150,6 +150,7 @@ export type ListingChange = {
   entry?: { name: string; nameJa: string; year: number; heroUrl: string }
   publishedSpec?: PublishedSpec
   audioKey?: string
+  onlyIfPublished?: boolean // 公開中のまま書き出し直す時（?republish=1）。公開中でなければ断る
 }
 
 export type ListingChangeResult = { row: ListingRow; previous: ListingRow | null; noop?: boolean }
@@ -182,6 +183,7 @@ export function applyListingChange(doc: ListingDoc, ch: ListingChange, nowIso: s
   if (ch.expectedVersion !== currentVersion) throw new ConflictError(STALE_MESSAGE)
   // 完全な削除の途中の車は、何も変えない
   if (previous?.purging) throw new ConflictError(PURGING_MESSAGE)
+  if (ch.onlyIfPublished && previous?.status !== 'published') throw new ConflictError(STALE_MESSAGE)
   // 片付けた車は、社長が「戻す」まで公開・売約・下書きにできない（片付けのやり直しだけ通す）
   if (previous?.status === 'archived' && ch.status !== 'archived') throw new ConflictError(ARCHIVED_MESSAGE)
 

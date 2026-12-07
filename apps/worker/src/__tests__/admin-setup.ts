@@ -29,6 +29,7 @@ beforeEach(async () => {
   t.editRev = 0
   t.firestoreStatus = 200
   t.firestoreCalls = []
+  resetTried()
   const jwks = jwksFetcher(t.signer.jwks)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
@@ -62,10 +63,16 @@ export const send = async (method: string, path: string, body?: unknown, headers
 
 const pricingVersion = async () => (await readPricing(t.bucket.asR2()).catch(() => null))?.doc.bySlug[WISH]?.version ?? 0
 
+const tried = new Map<string, number>()
+export const resetTried = () => tried.clear()
+
 // 管理画面の公開・売約と同じ手順: 新しい名前に本文を書く → 読んだ版を付けて一覧を更新
 export async function putStatus(status: 'published' | 'sold' | 'draft' | 'archived', expectedVersion: number, html = fixture(WISH), over: Record<string, unknown> = {}) {
   const listed = status === 'published' || status === 'sold'
-  const htmlKey = `lp/${WISH}/${expectedVersion + 1}-${status.slice(0, 4)}x${expectedVersion}.html`
+  // 本文の名前は新しく作る時だけ書ける。同じ版を2回試す試験のため、2回目からは名前の末尾を変える
+  const n = (tried.get(`${status}${expectedVersion}`) ?? 0) + 1
+  tried.set(`${status}${expectedVersion}`, n)
+  const htmlKey = `lp/${WISH}/${expectedVersion + 1}-${status.slice(0, 4)}x${expectedVersion}${n > 1 ? `r${n}` : ''}.html`
   if (listed) {
     const up = await app.request(`/api/upload/${htmlKey}`, { method: 'PUT', headers: { ...(await auth()), 'content-type': 'text/html' }, body: html }, env())
     expect(up.status).toBe(200)
