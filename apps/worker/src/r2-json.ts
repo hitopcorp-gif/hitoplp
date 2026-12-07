@@ -30,8 +30,9 @@ export async function readJson<T>(
 ): Promise<ReadResult<T>> {
   const obj = await bucket.get(key)
   if (!obj) return { obj: null, doc: empty(), uploaded: null }
+  const text = await obj.text() // 読み取りの失敗は「壊れている」と分けて、そのまま投げる
   try {
-    const doc = parse(JSON.parse(await obj.text()))
+    const doc = parse(JSON.parse(text))
     const uploaded = obj.uploaded instanceof Date ? obj.uploaded.getTime() : null
     return { obj, doc, uploaded }
   } catch (e) {

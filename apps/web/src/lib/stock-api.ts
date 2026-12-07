@@ -10,7 +10,7 @@ export type ListingState = {
   vehicleId?: string
   audioKey?: string | null
   notice?: string | null
-  pricingVersion: number | null // 価格の版（まだ無ければ 0、価格ファイルを読めなければ null）
+  pricingVersion?: number | null // 価格の版（まだ無ければ 0、価格ファイルが壊れていれば null、一時的に読めなければ無し）
 }
 
 export type PublishedSpec = {

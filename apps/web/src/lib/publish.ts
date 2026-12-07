@@ -36,7 +36,7 @@ export type ListInput = {
   content: GeneratedContent
   status: 'published' | 'sold'
   expectedVersion: number
-  expectedPricingVersion: number | null
+  expectedPricingVersion: number | null | undefined // undefined: 価格の版を読めていない（Worker が 409 で断る）
   audioKey?: string
   republish?: boolean
 }

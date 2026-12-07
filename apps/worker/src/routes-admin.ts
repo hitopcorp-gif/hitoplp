@@ -40,7 +40,17 @@ adminRoutes.get('/api/lp-index/:slug', requireStaff, async (c) => {
   if (badSlug(slug)) return c.json({ error: 'bad slug' }, 400)
   try {
     // 価格ファイルが壊れていても、公開・売約・非公開・片付けは止めない（案内の1行が出ないだけ）
-    const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricingOrBroken(c.env.IMAGES)])
+    // 価格が一時的に読めない時は版を返さない（公開・売約だけが 409 になり、非公開・片付けは止めない）
+    const failed = { value: false }
+    const [listing, pricing] = await Promise.all([readListing(c.env.IMAGES), readPricingOrBroken(c.env.IMAGES).catch((e: unknown) => {
+      console.error('pricing read failed:', String(e))
+      failed.value = true
+      return null
+    })])
+    if (failed.value) {
+      const r = listing.doc.rows.find((x) => x.slug === slug)
+      return c.json(r ? { listingVersion: r.listingVersion, status: r.status, vehicleId: r.vehicleId, htmlKey: r.htmlKey, audioKey: r.audioKey ?? null, notice: null } : { listingVersion: 0, status: null })
+    }
     const row = listing.doc.rows.find((r) => r.slug === slug)
     const pricingVersion = pricingVersionOf(pricing?.doc ?? null, slug) // 公開の時に expectedPricingVersion で送り返す
     if (!row) return c.json({ listingVersion: 0, status: null, pricingVersion })

@@ -33,7 +33,7 @@ export function useStockActions({ id, vehicle, setVehicle, hasEdits, saveEdits, 
   const [notice, setNotice] = useState('')
   const [listingVersion, setListingVersion] = useState<number | null>(null)
   // 価格の版: 開いた時に一覧の窓口で読んだ版と、価格欄で読んだ（か保存した）版。価格欄を開いた後は、画面に出ている価格欄の版で照らす
-  const [listedPricingVersion, setListedPricingVersion] = useState<number | null>(null)
+  const [listedPricingVersion, setListedPricingVersion] = useState<number | null | undefined>(undefined)
   const [fieldPricingVersion, setPricingVersion] = useState<number | null>(null)
   const pricingVersion = fieldPricingVersion ?? listedPricingVersion
   const slug = vehicle?.slug

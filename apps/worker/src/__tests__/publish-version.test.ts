@@ -158,3 +158,19 @@ describe('価格ファイルの読み取りの失敗', () => {
     expect(listingEtag()).toBe(before)
   })
 })
+
+describe('価格が一時的に読めない時の読み込み', () => {
+  it('一覧の版は返すので非公開はでき、価格の版が無いので公開は 409', async () => {
+    await putStatus('published', 0)
+    const get = t.bucket.get.bind(t.bucket)
+    t.bucket.get = async (key: string) => {
+      if (key === PRICING_KEY) throw new Error('R2 network error')
+      return get(key)
+    }
+    const state = await (await send('GET', `/api/lp-index/${WISH}`)).json() as Record<string, unknown>
+    expect(state).toMatchObject({ listingVersion: 1, status: 'published' })
+    expect('pricingVersion' in state).toBe(false)
+    expect((await putStatus('published', 1, html, { expectedPricingVersion: undefined })).status).toBe(409)
+    expect((await putStatus('draft', 1)).status).toBe(200)
+  })
+})
