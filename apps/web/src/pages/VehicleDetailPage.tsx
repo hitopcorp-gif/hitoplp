@@ -606,11 +606,11 @@ function SnsTab({ vehicle, vehicleId, onSnsRefreshed, onOgpSaved }: {
   }
 
   async function handleMergeDownload() {
-    if (!reelVideoUrl || !reelAudioUrl) return
+    if (!reelVideoUrl) return
     setMergingVideo(true)
     setMergeError('')
     try {
-      const blob = await mergeVideoAudio(reelVideoUrl, reelAudioPlayable || await adminAudioBlobUrl(reelAudioUrl), setMergePhase)
+      const blob = await mergeVideoAudio(reelVideoUrl, reelAudioUrl ? (reelAudioPlayable || await adminAudioBlobUrl(reelAudioUrl)) : '', setMergePhase)
 
       // モバイル: Web Share API で写真アプリに保存
       if (navigator.share && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
@@ -775,14 +775,14 @@ function SnsTab({ vehicle, vehicleId, onSnsRefreshed, onOgpSaved }: {
       </div>
 
       {/* ── 結合済みリール動画 ── */}
-      {reelVideoUrl && reelAudioUrl && (
+      {reelVideoUrl && (
         <div className="border border-brand-gold/20 bg-brand-gold/5">
           <div className="px-5 py-4 border-b border-brand-gold/10 flex items-center gap-2">
             <Film className="w-4 h-4 text-brand-gold/60" />
             <span className="text-xs tracking-widest text-white/50 uppercase">結合済みリール（動画+音声）</span>
           </div>
           <div className="p-5 space-y-3">
-            <p className="text-xs text-white/40">動画とナレーションを1つのファイルに結合してダウンロード。そのままInstagramに投稿できます。</p>
+            <p className="text-xs text-white/40">{reelAudioUrl ? '動画とナレーションを1つのファイルに結合してダウンロードします。' : '動画内の音声を確認してそのまま保存します。ナレーションの内容は投稿前に試聴してください。'}</p>
             <div className="flex items-center gap-3">
               <Button size="sm" onClick={handleMergeDownload} disabled={mergingVideo}>
                 {mergingVideo ? (
